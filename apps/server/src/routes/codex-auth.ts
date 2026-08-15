@@ -1,20 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { loadConfig } from "../config.js";
 import { CodexCliClient } from "../services/codex-cli-client.js";
-
-function isLocalOAuthRequest(ip: string, origin?: string): boolean {
-    const isLoopback = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
-    if (!isLoopback) return false;
-    if (!origin) return true;
-
-    try {
-        const url = new URL(origin);
-        return url.protocol === "http:"
-            && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
-    } catch {
-        return false;
-    }
-}
+import { isLocalAppRequest } from "./local-only.js";
 
 export async function codexAuthRoutes(app: FastifyInstance) {
     const command = loadConfig().llm.codexCliPath;
@@ -24,7 +11,7 @@ export async function codexAuthRoutes(app: FastifyInstance) {
     });
 
     app.post("/api/codex/oauth/login", async (request, reply) => {
-        if (!isLocalOAuthRequest(request.ip, request.headers.origin)) {
+        if (!isLocalAppRequest(request)) {
             return reply.code(403).send({
                 ok: false,
                 message: "Codex OAuth 登录只能从本机 Claudio 页面启动。",
