@@ -119,7 +119,7 @@ Claudio 通过可切换的大模型（Anthropic、Codex ChatGPT OAuth、OpenAI A
 
 - **Node.js** >= 18
 - **pnpm** >= 9
-- **网易云音乐** 账号（Cookie）
+- **网易云音乐** App（用于扫码登录）
 
 ### 安装 & 启动
 
@@ -158,7 +158,6 @@ cp apps/server/.env.example apps/server/.env
 | `CODEX_CLI_PATH` | Codex CLI 可执行文件，默认 `codex` | ❌ |
 | `FISH_AUDIO_API_KEY` | Fish Audio TTS API Key | ✅ |
 | `FISH_AUDIO_VOICE_ID` | TTS 语音音色 ID | ✅ |
-| `NETEASE_COOKIE` | 网易云音乐 Cookie | ✅ |
 | `WEATHER_API_KEY` | OpenWeather API Key | ❌ |
 | `CITY` | 天气城市（默认 Shanghai） | ❌ |
 
@@ -190,6 +189,25 @@ LLM_API_KEY=...
 LLM_BASE_URL=https://your-gateway.example.com/v1
 LLM_MODEL=your-model-id
 ```
+
+### 网易云音乐扫码登录
+
+启动本地服务后，在浏览器打开 Claudio 的 **Settings / 设置** 页面：
+
+1. 在「Netease Cloud Music」卡片点击「扫码登录网易云」。
+2. 使用已登录的网易云音乐 App 扫描页面显示的二维码，并在手机上确认。
+3. Claudio 会在本机轮询登录状态；二维码最多有效 120 秒，过期后点击「刷新二维码」重新生成。
+4. 登录成功后，卡片会显示头像、昵称和 UID。需要移除本机会话时，点击「在 Claudio 中退出」。
+
+#### 本机存储边界
+
+- 浏览器端不显示、不要求粘贴、也不向 `localStorage` 或 `sessionStorage` 写入网易云 Cookie；二维码 key 仅在当前 React 页面内存中短暂存在。
+- 登录会话仅由本机 Claudio 后端处理，用于向本机 NCM 代理发起请求；请只在 `http://127.0.0.1` 或 `http://localhost` 打开的 Claudio 页面使用扫码登录。
+- 「在 Claudio 中退出」只清除这台电脑上 Claudio 的网易云登录，不会退出网易云音乐在手机或其他设备上的会话。
+
+#### 账号与曲目权益
+
+扫码登录仅让 Claudio 使用你的网易云账号可访问的服务和曲目。歌曲是否可搜索、播放或以何种音质播放，仍取决于网易云的版权、地区、账号会员和内容权益；Claudio 不绕过平台限制，也不会改变你的账号权益。
 
 ---
 

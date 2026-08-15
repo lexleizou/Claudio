@@ -89,6 +89,27 @@ export interface CodexOAuthStatus {
     detail: string;
 }
 
+export interface NcmAuthStatus {
+    authenticated: boolean;
+    configured: boolean;
+    userId?: string;
+    nickname?: string;
+    avatarUrl?: string;
+}
+
+export interface NcmQrSession {
+    key: string;
+    qrImage: string;
+    expiresAt: number;
+}
+
+export interface NcmQrCheckStatus {
+    code: 800 | 801 | 802 | 803;
+    state: "expired" | "waiting" | "scanned" | "authenticated";
+    message: string;
+    account?: NcmAuthStatus;
+}
+
 export interface RecentPlay {
     id: string;
     songId: string | null;
@@ -404,6 +425,23 @@ export const api = {
     startCodexOAuthLogin: () =>
         request<{ ok: boolean; status: string; message: string }>("/api/codex/oauth/login", {
             method: "POST",
+            body: JSON.stringify({}),
+        }),
+    getNcmAuthStatus: () => request<NcmAuthStatus>("/api/ncm/auth/status"),
+    startNcmQrLogin: () =>
+        request<NcmQrSession>("/api/ncm/auth/qr", {
+            method: "POST",
+            body: JSON.stringify({}),
+        }),
+    checkNcmQrLogin: (key: string) =>
+        request<NcmQrCheckStatus>("/api/ncm/auth/qr/check", {
+            method: "POST",
+            body: JSON.stringify({ key }),
+        }),
+    logoutNcm: () =>
+        request<{ ok: boolean; message: string }>("/api/ncm/auth/logout", {
+            method: "POST",
+            body: JSON.stringify({}),
         }),
     getProfile: () =>
         request<{

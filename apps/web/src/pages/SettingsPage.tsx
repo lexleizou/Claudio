@@ -1,5 +1,12 @@
 import { useEffect, useState, useCallback, useRef } from "react";
-import { api, type CodexOAuthStatus, type HealthResponse } from "../api/client";
+import {
+  api,
+  type CodexOAuthStatus,
+  type HealthResponse,
+  type NcmAuthStatus,
+  type NcmQrCheckStatus,
+  type NcmQrSession,
+} from "../api/client";
 import { useI18n } from "../i18n/context";
 
 const MASKED_SETTING = "***已配置***";
@@ -35,16 +42,35 @@ export default function SettingsPage() {
   const [codexOAuth, setCodexOAuth] = useState<CodexOAuthStatus | null>(null);
   const [codexLoginPending, setCodexLoginPending] = useState(false);
   const [codexLoginMessage, setCodexLoginMessage] = useState("");
+  const [ncmAuth, setNcmAuth] = useState<NcmAuthStatus | null>(null);
+  const [ncmQrSession, setNcmQrSession] = useState<NcmQrSession | null>(null);
+  const [ncmQrStatus, setNcmQrStatus] = useState<NcmQrCheckStatus["state"] | "idle" | "network-error">("idle");
+  const [ncmLoginMessage, setNcmLoginMessage] = useState("");
+  const [ncmQrStarting, setNcmQrStarting] = useState(false);
+  const [ncmLogoutPending, setNcmLogoutPending] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(null);
   const pendingSettingsRef = useRef<Record<string, string>>({});
+  const ncmPollTimerRef = useRef<number | null>(null);
+  const ncmPollTimeoutRef = useRef<number | null>(null);
+  const ncmQrKeyRef = useRef<string | null>(null);
+  const ncmQrDeadlineRef = useRef<number | null>(null);
+  const ncmQrGenerationRef = useRef(0);
+  const ncmUnmountedRef = useRef(false);
   const { t } = useI18n();
 
   useEffect(() => {
-    api.getSettings().then(setSettings).catch(console.error);
+    api.getSettings()
+      .then((values) => setSettings(Object.fromEntries(
+        Object.entries(values).filter(([key]) => !key.startsWith("ncm_") || key === "ncm_uid")
+      )))
+      .catch(console.error);
     api.getHealth().then(setHealth).catch(console.error);
     api.getCodexOAuthStatus().then(setCodexOAuth).catch(console.error);
+    api.getNcmAuthStatus()
+      .then(setNcmAuth)
+      .catch(() => setNcmLoginMessage("无法获取网易云登录状态，请确认 Claudio 后端正在本机运行。"));
   }, []);
 
   useEffect(() => {
@@ -125,6 +151,153 @@ export default function SettingsPage() {
     }
   }, [codexOAuth?.authenticated]);
 
+  const stopNcmQrPolling = useCallback(() => {
+    ncmQrKeyRef.current = null;
+    ncmQrDeadlineRef.current = null;
+    if (ncmPollTimerRef.current !== null) {
+      window.clearTimeout(ncmPollTimerRef.current);
+      ncmPollTimerRef.current = null;
+    }
+    if (ncmPollTimeoutRef.current !== null) {
+      window.clearTimeout(ncmPollTimeoutRef.current);
+      ncmPollTimeoutRef.current = null;
+    }
+  }, []);
+
+  const refreshNcmAuthStatus = useCallback(async () => {
+    try {
+      const status = await api.getNcmAuthStatus();
+      if (!ncmUnmountedRef.current) setNcmAuth(status);
+    } catch {
+      if (!ncmUnmountedRef.current) {
+        setNcmLoginMessage("无法获取网易云登录状态，请确认 Claudio 后端正在本机运行。");
+      }
+    }
+  }, []);
+
+  const expireNcmQrSession = useCallback((key: string) => {
+    if (ncmUnmountedRef.current || ncmQrKeyRef.current !== key) return;
+    stopNcmQrPolling();
+    setNcmQrSession(null);
+    setNcmQrStatus("expired");
+    setNcmLoginMessage("二维码已过期，请刷新后重新扫码。");
+  }, [stopNcmQrPolling]);
+
+  const scheduleNcmQrCheck = useCallback((key: string) => {
+    if (ncmUnmountedRef.current || ncmQrKeyRef.current !== key) return;
+
+    const deadline = ncmQrDeadlineRef.current;
+    if (deadline === null || Date.now() >= deadline) {
+      expireNcmQrSession(key);
+      return;
+    }
+
+    ncmPollTimerRef.current = window.setTimeout(async () => {
+      ncmPollTimerRef.current = null;
+      if (ncmUnmountedRef.current || ncmQrKeyRef.current !== key) return;
+      if (ncmQrDeadlineRef.current === null || Date.now() >= ncmQrDeadlineRef.current) {
+        expireNcmQrSession(key);
+        return;
+      }
+
+      try {
+        const result = await api.checkNcmQrLogin(key);
+        if (ncmUnmountedRef.current || ncmQrKeyRef.current !== key) return;
+        if (ncmQrDeadlineRef.current === null || Date.now() >= ncmQrDeadlineRef.current) {
+          expireNcmQrSession(key);
+          return;
+        }
+
+        setNcmQrStatus(result.state);
+        if (result.code === 800) {
+          expireNcmQrSession(key);
+          return;
+        }
+        if (result.code === 803) {
+          stopNcmQrPolling();
+          setNcmQrSession(null);
+          setNcmLoginMessage("网易云登录成功。");
+          setNcmAuth(result.account ?? null);
+          await refreshNcmAuthStatus();
+          return;
+        }
+
+        setNcmLoginMessage(result.code === 802
+          ? "已扫码，请在网易云音乐 App 中确认登录。"
+          : "请使用网易云音乐 App 扫描二维码。");
+        scheduleNcmQrCheck(key);
+      } catch {
+        if (ncmUnmountedRef.current || ncmQrKeyRef.current !== key) return;
+        stopNcmQrPolling();
+        setNcmQrStatus("network-error");
+        setNcmLoginMessage("无法检查扫码状态，请确认 Claudio 后端正在本机运行后重新生成二维码。");
+      }
+    }, Math.min(2_000, deadline - Date.now()));
+  }, [expireNcmQrSession, refreshNcmAuthStatus, stopNcmQrPolling]);
+
+  const startNcmQrLogin = useCallback(async () => {
+    const generation = ncmQrGenerationRef.current + 1;
+    ncmQrGenerationRef.current = generation;
+    stopNcmQrPolling();
+    setNcmQrStarting(true);
+    setNcmQrSession(null);
+    setNcmQrStatus("idle");
+    setNcmLoginMessage("正在生成二维码…");
+
+    try {
+      const session = await api.startNcmQrLogin();
+      if (ncmUnmountedRef.current || ncmQrGenerationRef.current !== generation) return;
+
+      const deadline = Math.min(session.expiresAt, Date.now() + 120_000);
+      ncmQrKeyRef.current = session.key;
+      ncmQrDeadlineRef.current = deadline;
+      setNcmQrSession(session);
+      setNcmQrStatus("waiting");
+      setNcmLoginMessage("请使用网易云音乐 App 扫描二维码。");
+      ncmPollTimeoutRef.current = window.setTimeout(() => expireNcmQrSession(session.key), Math.max(0, deadline - Date.now()));
+      scheduleNcmQrCheck(session.key);
+    } catch {
+      if (!ncmUnmountedRef.current && ncmQrGenerationRef.current === generation) {
+        setNcmQrStatus("network-error");
+        setNcmLoginMessage("无法生成二维码，请确认 Claudio 后端正在本机运行后重试。");
+      }
+    } finally {
+      if (!ncmUnmountedRef.current && ncmQrGenerationRef.current === generation) {
+        setNcmQrStarting(false);
+      }
+    }
+  }, [expireNcmQrSession, scheduleNcmQrCheck, stopNcmQrPolling]);
+
+  const logoutNcm = useCallback(async () => {
+    ncmQrGenerationRef.current += 1;
+    stopNcmQrPolling();
+    setNcmQrSession(null);
+    setNcmLogoutPending(true);
+    setNcmLoginMessage("");
+    try {
+      const result = await api.logoutNcm();
+      if (ncmUnmountedRef.current) return;
+      setNcmAuth({ authenticated: false, configured: false });
+      setNcmQrStatus("idle");
+      setNcmLoginMessage(result.message || "已清除本机网易云登录。");
+      await refreshNcmAuthStatus();
+    } catch {
+      if (!ncmUnmountedRef.current) {
+        setNcmLoginMessage("无法退出本机网易云登录，请确认 Claudio 后端正在本机运行后重试。");
+      }
+    } finally {
+      if (!ncmUnmountedRef.current) setNcmLogoutPending(false);
+    }
+  }, [refreshNcmAuthStatus, stopNcmQrPolling]);
+
+  useEffect(() => {
+    ncmUnmountedRef.current = false;
+    return () => {
+      ncmUnmountedRef.current = true;
+      stopNcmQrPolling();
+    };
+  }, [stopNcmQrPolling]);
+
   const selectedLlmProvider = settings["llm_provider"] ?? "anthropic";
 
   // ── fields grouped by service ──
@@ -148,8 +321,7 @@ export default function SettingsPage() {
       { key: "llm_model", label: "Model", sensitive: false, service: "llm", placeholder: "claude-… / gpt-… / qwen-… / deepseek-…" },
     ],
     ncm: [
-      { key: "ncm_cookie", label: "Cookie (MUSIC_U)", sensitive: true, service: "ncm", placeholder: "未配置" },
-      { key: "ncm_uid", label: "UID", sensitive: false, service: "ncm", placeholder: "8751366627" },
+      { key: "ncm_uid", label: "UID（高级兼容）", sensitive: false, service: "ncm", placeholder: "8751366627" },
     ],
     tts: [
       { key: "fish_audio_api_key", label: "API Key", sensitive: true, service: "tts" },
@@ -227,6 +399,66 @@ export default function SettingsPage() {
                   </span>
                 </div>
                 <div className="settings-group-body">
+                  {serviceKey === "ncm" && (
+                    <div className="ncm-auth-card">
+                      {ncmAuth?.authenticated ? (
+                        <>
+                          <div className="ncm-auth-account">
+                            {ncmAuth.avatarUrl ? (
+                              <img className="ncm-auth-avatar" src={ncmAuth.avatarUrl} alt="网易云头像" />
+                            ) : (
+                              <span className="ncm-auth-avatar ncm-auth-avatar-fallback" aria-hidden="true">☁</span>
+                            )}
+                            <div>
+                              <div className="ncm-auth-name">{ncmAuth.nickname || "网易云音乐用户"}</div>
+                              {ncmAuth.userId && <div className="ncm-auth-uid">UID · {ncmAuth.userId}</div>}
+                            </div>
+                            <span className="ncm-auth-state connected">已登录</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="ncm-auth-button secondary"
+                            disabled={ncmLogoutPending}
+                            onClick={logoutNcm}
+                          >
+                            {ncmLogoutPending ? "正在退出…" : "在 Claudio 中退出"}
+                          </button>
+                          <div className="setting-hint">仅清除本机 Claudio 的登录，不会影响网易云音乐在其他设备上的登录。</div>
+                        </>
+                      ) : (
+                        <>
+                          {ncmQrSession && (
+                            <div className="ncm-qr-session">
+                              <img className="ncm-qr-image" src={ncmQrSession.qrImage} alt="网易云音乐登录二维码" />
+                              <div className="ncm-qr-copy">
+                                <div className="ncm-auth-state">{ncmQrStatus === "scanned" ? "已扫码，等待确认" : "等待扫码"}</div>
+                                <div className="setting-hint">打开网易云音乐 App，扫描二维码并确认登录。</div>
+                              </div>
+                            </div>
+                          )}
+                          {!ncmQrSession && ncmAuth === null && !ncmLoginMessage && (
+                            <div className="setting-hint">正在检查网易云登录状态…</div>
+                          )}
+                          <button
+                            type="button"
+                            className="ncm-auth-button"
+                            disabled={ncmQrStarting}
+                            onClick={startNcmQrLogin}
+                          >
+                            {ncmQrStarting
+                              ? "正在生成二维码…"
+                              : ncmQrStatus === "expired" || ncmQrStatus === "network-error"
+                                ? "刷新二维码"
+                                : ncmQrSession
+                                  ? "重新生成二维码"
+                                  : "扫码登录网易云"}
+                          </button>
+                          {ncmLoginMessage && <div className={`setting-hint ncm-auth-message ${ncmQrStatus === "network-error" ? "error" : ""}`}>{ncmLoginMessage}</div>}
+                          <div className="setting-hint">二维码与登录状态仅用于本机 Claudio，不会在浏览器存储中保存。</div>
+                        </>
+                      )}
+                    </div>
+                  )}
                   {fields
                     .filter((field) => !field.hiddenFor?.includes(selectedLlmProvider))
                     .map((field) => (
