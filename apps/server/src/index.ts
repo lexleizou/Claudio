@@ -73,6 +73,9 @@ const llmBaseUrl = storedLlmBaseUrl
   || (llmProvider === config.llm.provider ? config.llm.baseUrl : defaultLlmBaseUrl(llmProvider));
 const llmModel = storedLlmModel
   || (llmProvider === config.llm.provider ? config.llm.model : defaultLlmModel(llmProvider));
+if (llmApiKey && (!llmBaseUrl || !llmModel)) {
+  throw new Error(`LLM_BASE_URL and LLM_MODEL are required for provider ${llmProvider}`);
+}
 const llm = llmApiKey
   ? (() => {
       const systemPrompt = readFileSync(join(__dirname, "prompts/plan-system.md"), "utf-8");

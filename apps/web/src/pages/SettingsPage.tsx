@@ -2,6 +2,8 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { api, type HealthResponse } from "../api/client";
 import { useI18n } from "../i18n/context";
 
+const MASKED_SETTING = "***已配置***";
+
 const SERVICE_META: Record<string, { icon: string; label: string }> = {
   ncm:       { icon: "☁️",  label: "Netease Cloud Music" },
   llm:       { icon: "🤖",  label: "AI Model" },
@@ -26,6 +28,7 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(null);
+  const pendingSettingsRef = useRef<Record<string, string>>({});
   const { t } = useI18n();
 
   useEffect(() => {
@@ -35,12 +38,15 @@ export default function SettingsPage() {
 
   const updateSetting = useCallback((key: string, value: string) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
-    // Auto-save with debounce
+    pendingSettingsRef.current = { ...pendingSettingsRef.current, [key]: value };
+    // Auto-save the accumulated patch with debounce.
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(async () => {
+      const patch = pendingSettingsRef.current;
+      pendingSettingsRef.current = {};
       setSaving(true);
       try {
-        await api.putSettings({ [key]: value });
+        await api.putSettings(patch);
         setSaved(true);
         setTimeout(() => setSaved(false), 1500);
       } catch (err) {
@@ -170,6 +176,11 @@ export default function SettingsPage() {
                           value={settings[field.key] ?? field.defaultValue ?? ""}
                           placeholder={field.placeholder ?? (field.sensitive ? t("notConfigured") : "")}
                           onChange={(e) => updateSetting(field.key, e.target.value)}
+                          onFocus={() => {
+                            if (field.sensitive && settings[field.key] === MASKED_SETTING) {
+                              setSettings((prev) => ({ ...prev, [field.key]: "" }));
+                            }
+                          }}
                           spellCheck={false}
                         />
                       )}

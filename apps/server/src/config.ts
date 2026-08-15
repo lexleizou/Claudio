@@ -52,7 +52,7 @@ export function defaultLlmBaseUrl(provider: LlmProvider): string {
     case "openai":
       return "https://api.openai.com";
     case "openai-compatible":
-      return "https://api.openai.com";
+      return "";
   }
 }
 
@@ -63,7 +63,7 @@ export function defaultLlmModel(provider: LlmProvider): string {
     case "openai":
       return "gpt-5.3-codex";
     case "openai-compatible":
-      return "gpt-5.3-codex";
+      return "";
   }
 }
 
