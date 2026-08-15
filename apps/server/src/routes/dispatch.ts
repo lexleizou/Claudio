@@ -93,8 +93,8 @@ export async function dispatchRoutes(app: FastifyInstance) {
       return reply.send({ type: "search", query: searchQuery, results });
     }
 
-    // 3. Natural language -> Claude structured reply (SSE stream)
-    const { claude, context, ncm } = app.services;
+    // 3. Natural language -> LLM structured reply (SSE stream)
+    const { llm, context, ncm } = app.services;
 
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream",
@@ -111,7 +111,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
       const contextStr = await context.buildContext(trimmed);
       sendEvent("status", { phase: "thinking" });
 
-      const chatReply = await claude.generateChatReplyStream(
+      const chatReply = await llm.generateChatReplyStream(
         trimmed,
         contextStr,
         (chunk: string) => {

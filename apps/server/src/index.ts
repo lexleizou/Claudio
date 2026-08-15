@@ -2,7 +2,12 @@ import "dotenv/config";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
-import { loadConfig } from "./config.js";
+import {
+  defaultLlmBaseUrl,
+  defaultLlmModel,
+  loadConfig,
+  parseLlmProvider,
+} from "./config.js";
 import { getDb, closeDb } from "./db/db.js";
 import { getSetting } from "./db/settings.repo.js";
 import { nowRoutes } from "./routes/now.js";
@@ -28,7 +33,7 @@ import { historyRoutes } from "./routes/history.js";
 import { preferencesRoutes } from "./routes/preferences.js";
 import { playbackStateRoutes } from "./routes/playback-state.js";
 import { MockNcmService, NeteaseNcmService } from "./services/ncm.service.js";
-import { MockClaudeService, ClaudeApiService } from "./services/claude.service.js";
+import { ApiLlmService, MockLlmService } from "./services/llm.service.js";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,16 +63,32 @@ const ncmUid = getSetting("ncm_uid") ?? config.ncm.uid;
 const ncm = config.ncm.apiBaseUrl
   ? new NeteaseNcmService(config.ncm.apiBaseUrl, ncmCookie || undefined, ncmUid || undefined)
   : new MockNcmService();
-const claudeApiKey = getSetting("claude_api_key") ?? config.claude.apiKey;
-const claude = claudeApiKey
+const llmProvider = parseLlmProvider(getSetting("llm_provider") ?? config.llm.provider);
+const llmApiKey = getSetting("llm_api_key")
+  ?? getSetting("claude_api_key")
+  ?? config.llm.apiKey;
+const llmBaseUrl = getSetting("llm_base_url")
+  ?? getSetting("claude_base_url")
+  ?? config.llm.baseUrl
+  ?? defaultLlmBaseUrl(llmProvider);
+const llmModel = getSetting("llm_model")
+  ?? getSetting("claude_model")
+  ?? config.llm.model
+  ?? defaultLlmModel(llmProvider);
+const llm = llmApiKey
   ? (() => {
       const systemPrompt = readFileSync(join(__dirname, "prompts/plan-system.md"), "utf-8");
-      return new ClaudeApiService(
-        { apiKey: claudeApiKey, baseUrl: config.claude.baseUrl, model: config.claude.model },
+      return new ApiLlmService(
+        {
+          provider: llmProvider,
+          apiKey: llmApiKey,
+          baseUrl: llmBaseUrl || defaultLlmBaseUrl(llmProvider),
+          model: llmModel || defaultLlmModel(llmProvider),
+        },
         systemPrompt
       );
     })()
-  : new MockClaudeService();
+  : new MockLlmService();
 const fishApiKey = getSetting("fish_audio_api_key") ?? config.fishAudio.apiKey;
 const tts = fishApiKey
   ? new FishTtsService({ apiKey: fishApiKey, voiceId: config.fishAudio.voiceId })
@@ -89,23 +110,23 @@ await profile.load();
 const context = new ContextService(weather, calendar, profile);
 const playlist = new PlaylistService();
 
-// 调度器需要 claude 和 context，所以在它们之后创建
-const scheduler = claudeApiKey
-  ? new CronSchedulerService({ claude, context })
+// 调度器需要 LLM 和 context，所以在它们之后创建
+const scheduler = llmApiKey
+  ? new CronSchedulerService({ llm, context })
   : new MockSchedulerService();
 
-app.decorate("services", { ncm, claude, tts, weather, calendar, upnp, scheduler, context, playlist, profile });
+app.decorate("services", { ncm, llm, tts, weather, calendar, upnp, scheduler, context, playlist, profile });
 
 app.get("/api/health", async () => ({
   status: "ok",
   timestamp: new Date().toISOString(),
   services: {
     ncm: config.ncm.apiBaseUrl ? "connected" : "mock",
-    claude: claudeApiKey ? "connected" : "mock",
+    llm: llmApiKey ? "connected" : "mock",
     tts: fishApiKey ? "connected" : "mock",
     weather: weatherApiKey ? "connected" : "wttr.in",
     calendar: feishuAppId ? "connected" : "mock",
-    scheduler: claudeApiKey ? "cron" : "mock",
+    scheduler: llmApiKey ? "cron" : "mock",
   },
 }));
 

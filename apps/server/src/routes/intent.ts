@@ -30,10 +30,10 @@ export async function intentRoutes(app: FastifyInstance) {
         const cmd = detectCommand(text);
         if (cmd) return cmd;
 
-        const { claude, context, ncm, tts } = app.services;
+        const { llm, context, ncm, tts } = app.services;
 
         const contextStr = await context.buildContext(text);
-        const plan = await claude.generatePlan(
+        const plan = await llm.generatePlan(
             { trigger: "manual", input: text, maxSongs: 8, withDj: true },
             contextStr
         );
@@ -63,7 +63,7 @@ export async function intentRoutes(app: FastifyInstance) {
     // Streaming chat endpoint using SSE
     app.post("/api/chat/stream", async (request, reply) => {
         const { text } = StreamChatSchema.parse(request.body);
-        const { claude, context, ncm, tts } = app.services;
+        const { llm, context, ncm, tts } = app.services;
 
         reply.raw.writeHead(200, {
             "Content-Type": "text/event-stream",
@@ -80,9 +80,9 @@ export async function intentRoutes(app: FastifyInstance) {
             const contextStr = await context.buildContext(text);
             sendEvent("status", { phase: "thinking" });
 
-            let plan: Awaited<ReturnType<typeof claude.generatePlanStream>> | null = null;
+            let plan: Awaited<ReturnType<typeof llm.generatePlanStream>> | null = null;
 
-            plan = await claude.generatePlanStream(
+            plan = await llm.generatePlanStream(
                 { trigger: "manual", input: text, maxSongs: 8, withDj: true },
                 contextStr,
                 (chunk: string) => {

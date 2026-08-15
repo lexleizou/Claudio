@@ -1,5 +1,5 @@
 import type { NcmService } from "./services/ncm.service.js";
-import type { ClaudeService } from "./services/claude.service.js";
+import type { LlmService } from "./services/llm.service.js";
 import type { TtsService } from "./services/tts.service.js";
 import type { WeatherService } from "./services/weather.service.js";
 import type { CalendarService } from "./services/calendar.service.js";
@@ -13,7 +13,7 @@ declare module "fastify" {
   interface FastifyInstance {
     services: {
       ncm: NcmService;
-      claude: ClaudeService;
+      llm: LlmService;
       tts: TtsService;
       weather: WeatherService;
       calendar: CalendarService;

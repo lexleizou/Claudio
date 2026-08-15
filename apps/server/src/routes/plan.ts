@@ -15,10 +15,10 @@ const PlanRequestSchema = z.object({
 export async function planRoutes(app: FastifyInstance) {
   app.post("/api/plan", async (request) => {
     const body = PlanRequestSchema.parse(request.body);
-    const { claude, context, ncm, tts } = app.services;
+    const { llm, context, ncm, tts } = app.services;
 
     const contextStr = await context.buildContext(body.input, body.scene);
-    const plan = await claude.generatePlan(
+    const plan = await llm.generatePlan(
       {
         trigger: body.trigger,
         input: body.input,
