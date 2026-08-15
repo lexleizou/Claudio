@@ -18,6 +18,13 @@ export interface LyricResult {
   yrc?: string;
 }
 
+export interface NcmAuthStatus {
+  authenticated: boolean;
+  userId?: string;
+  nickname?: string;
+  avatarUrl?: string;
+}
+
 export interface NcmService {
   search(keyword: string, limit?: number): Promise<SongSearchResult[]>;
   getSongDetail(songId: string): Promise<SongSearchResult | null>;
@@ -26,6 +33,8 @@ export interface NcmService {
   getPlaylistDetail(playlistId: string): Promise<SongSearchResult[]>;
   getUserPlaylists(): Promise<PlaylistSummary[]>;
   recommend(limit?: number): Promise<SongSearchResult[]>;
+  setCredentials(cookie?: string, uid?: string): void;
+  getAuthStatus(): Promise<NcmAuthStatus>;
 }
 
 export interface PlaylistSummary {
@@ -38,6 +47,12 @@ export interface PlaylistSummary {
 }
 
 export class MockNcmService implements NcmService {
+  setCredentials(): void {}
+
+  async getAuthStatus(): Promise<NcmAuthStatus> {
+    return { authenticated: false };
+  }
+
   async search(keyword: string, limit = 10): Promise<SongSearchResult[]> {
     const results: SongSearchResult[] = [];
     for (let i = 1; i <= Math.min(limit, 5); i++) {
@@ -82,27 +97,60 @@ export class MockNcmService implements NcmService {
   }
 }
 
+type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
 export class NeteaseNcmService implements NcmService {
+  private cookie?: string;
+  private uid?: string;
+  private readonly forwardCredentials: boolean;
+
   constructor(
-    private baseUrl: string,
-    private cookie?: string,
-    private uid?: string
-  ) {}
+    private readonly baseUrl: string,
+    cookie?: string,
+    uid?: string,
+    private readonly fetchImpl: FetchLike = fetch,
+  ) {
+    this.cookie = cookie;
+    this.uid = uid;
+    const hostname = new URL(baseUrl).hostname;
+    this.forwardCredentials = hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
+  }
+
+  setCredentials(cookie?: string, uid?: string): void {
+    this.cookie = cookie;
+    this.uid = uid;
+  }
+
+  async getAuthStatus(): Promise<NcmAuthStatus> {
+    if (!this.cookie) return { authenticated: false };
+    try {
+      const data = await this.fetchJson<any>("/login/status");
+      const userId = data?.account?.id ?? data?.profile?.userId;
+      if (data?.code !== 200 || !userId) return { authenticated: false };
+      return {
+        authenticated: true,
+        userId: String(userId),
+        nickname: data?.profile?.nickname,
+        avatarUrl: data?.profile?.avatarUrl,
+      };
+    } catch {
+      return { authenticated: false };
+    }
+  }
 
   private async fetchJson<T>(path: string, params: Record<string, string> = {}): Promise<T> {
     const url = new URL(path, this.baseUrl);
     for (const [k, v] of Object.entries(params)) {
       url.searchParams.set(k, v);
     }
-    if (this.cookie) {
-      url.searchParams.set("cookie", this.cookie);
-    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
+    const headers: Record<string, string> = {};
+    if (this.cookie && this.forwardCredentials) headers["X-NCM-Cookie"] = this.cookie;
 
     try {
-      const res = await fetch(url.toString(), { signal: controller.signal });
+      const res = await this.fetchImpl(url.toString(), { headers, signal: controller.signal });
       if (!res.ok) throw new Error(`NCM API ${res.status}: ${res.statusText}`);
       return (await res.json()) as T;
     } finally {

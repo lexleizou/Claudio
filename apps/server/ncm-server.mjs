@@ -17,12 +17,20 @@ try {
   console.warn("[ncm] UnblockNeteaseMusic not available:", e.message);
 }
 
-const PORT = 3000;
+const PORT = Number(process.env.NCM_PORT ?? "3000");
+const HOST = process.env.NCM_HOST ?? "127.0.0.1";
 const BASE = "https://music.163.com";
 const AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
-// NCM Cookie - MUSIC_U is the key authentication token
-const NCM_COOKIE = "MUSIC_U=00BCA05A82A64AD7DF7ABDE0B4EE5394A6B853EE51BF3D18C8A67D476064476BCBC19CC22258989B6DC1CF5A0EB4D10F36B49666CB93ABB7E4ED2A3033F035F1530D465304F52116ECF678C23F30FC469CDD1042928D7743F18C6F8EF49533AD64A946D84D72A2AF2A6EB5CD32BD952A650035CD44791D14CB94E69512831E46B38534F0216413F4629BF268BD9765EA98AB4686989FA06DAC1F035323820B65E2858286986866541DF5D582B52133C38CA3DF80D8BACF2C0550F410818641207D9FA6966505D9103106FF05C8D6E0DA236D2F4341F40544EAA4FB0F1D2447F2C2E7F6552314EA4C9BA173F591F296DA3F0397E509FE93F1B924502D9AFB11678D7BEB7608F38C8DEB9FFB597A8F55A8208FAC4398FFD9D8564080815746D50B6AB0BA179F4588AB2A103E83794963535F7F28FFD4F8BF2C4E1BD08D018B205958ACB1CF61E12AA2DBE133F066DE63CC7CA57B07A7D8E5EADDE8228D5AD2EE6B5955F096C3D0C27C7D1C1FE07F5E4E50F8687FD4C32DB9CD015D819E2D9F79CED1F94DBBD6318B6EB50CE3C5C90C0DFF4AEAF1C16F07CD529B87C3E89002CB1AA4; __csrf=975ec176bf8aad605fab5433d08aa6a3";
+// Credentials are supplied by the local Claudio API per request.
+// NCM_COOKIE remains an explicit opt-in fallback for standalone deployments.
+const FALLBACK_NCM_COOKIE = process.env.NCM_COOKIE ?? "";
+
+function getRequestCookie(req) {
+  const header = req.headers["x-ncm-cookie"];
+  if (Array.isArray(header)) return header[0] ?? FALLBACK_NCM_COOKIE;
+  return header ?? FALLBACK_NCM_COOKIE;
+}
 
 // weapi encryption
 const SECRET_KEY = "0CoJUm6Qyw8W8jud";
@@ -64,7 +72,7 @@ function weapiEncrypt(text) {
   return { params: second, encSecKey };
 }
 
-async function ncmPost(path, body) {
+async function ncmPost(path, body, cookie = "") {
   const { params, encSecKey } = weapiEncrypt(JSON.stringify(body));
   const form = `params=${encodeURIComponent(params)}&encSecKey=${encodeURIComponent(encSecKey)}`;
 
@@ -74,19 +82,19 @@ async function ncmPost(path, body) {
       "User-Agent": AGENT,
       Referer: "https://music.163.com/",
       "Content-Type": "application/x-www-form-urlencoded",
-      Cookie: NCM_COOKIE,
+      ...(cookie ? { Cookie: cookie } : {}),
     },
     body: form,
   });
   return res.json();
 }
 
-async function ncmGet(path, params = {}) {
+async function ncmGet(path, params = {}, cookie = "") {
   const url = new URL(path, BASE);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
 
   const res = await fetch(url.toString(), {
-    headers: { "User-Agent": AGENT, Referer: "https://music.163.com/", Cookie: NCM_COOKIE },
+    headers: { "User-Agent": AGENT, Referer: "https://music.163.com/", ...(cookie ? { Cookie: cookie } : {}) },
   });
   return res.json();
 }
@@ -120,20 +128,26 @@ async function getYoutubeAudioUrl(query) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
+  const cookie = getRequestCookie(req);
+  const post = (path, body) => ncmPost(path, body, cookie);
+  const get = (path, params) => ncmGet(path, params, cookie);
   res.setHeader("Content-Type", "application/json");
   res.setHeader("Access-Control-Allow-Origin", "*");
 
   try {
-    if (url.pathname === "/search") {
+    if (url.pathname === "/login/status") {
+      const data = await post("/weapi/w/nuser/account/get", {});
+      res.end(JSON.stringify(data));
+    } else if (url.pathname === "/search") {
       const kw = url.searchParams.get("keywords") ?? "";
       const limit = Number(url.searchParams.get("limit") ?? "10");
-      const data = await ncmPost("/weapi/search/get", { s: kw, type: 1, limit, offset: 0 });
+      const data = await post("/weapi/search/get", { s: kw, type: 1, limit, offset: 0 });
       let songs = (data?.result?.songs ?? []).map(mapSong);
       // Search API doesn't return cover URLs — batch-fetch from song/detail
       const idsToEnrich = songs.filter(s => !s.coverUrl).map(s => s.id);
       if (idsToEnrich.length > 0) {
         try {
-          const detailData = await ncmPost("/weapi/v3/song/detail", {
+          const detailData = await post("/weapi/v3/song/detail", {
             c: JSON.stringify(idsToEnrich.map(id => ({ id }))),
           });
           const coverMap = new Map();
@@ -157,7 +171,7 @@ const server = http.createServer(async (req, res) => {
       const br = url.searchParams.get("br") ?? "320000";
 
       // Try NCM first - use eapi endpoint for better URL compatibility
-      let data = await ncmPost("/weapi/song/enhance/player/url/v1", {
+      let data = await post("/weapi/song/enhance/player/url/v1", {
         ids: [id],
         level: "exhigh",
         encodeType: "mp3",
@@ -168,7 +182,7 @@ const server = http.createServer(async (req, res) => {
       const item0 = data?.data?.[0];
       if (!item0?.url) {
         try {
-          const altData = await ncmPost("/weapi/song/enhance/player/url", {
+          const altData = await post("/weapi/song/enhance/player/url", {
             ids: [id],
             br: Number(br),
           });
@@ -191,17 +205,17 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify(data));
     } else if (url.pathname === "/lyric") {
       const id = url.searchParams.get("id") ?? "";
-      const data = await ncmGet("/api/song/lyric", { id, lv: 1, tv: 1, yrc: 1 });
+      const data = await get("/api/song/lyric", { id, lv: 1, tv: 1, yrc: 1 });
       res.end(JSON.stringify(data));
     } else if (url.pathname === "/playlist/detail") {
       const id = url.searchParams.get("id") ?? "";
-      const data = await ncmPost("/weapi/v6/playlist/detail", { id, n: 100000, s: 8 });
+      const data = await post("/weapi/v6/playlist/detail", { id, n: 100000, s: 8 });
       res.end(JSON.stringify({ playlist: { tracks: (data?.playlist?.tracks ?? []).map(mapSong) } }));
     } else if (url.pathname === "/user/playlist") {
       const uid = url.searchParams.get("uid") ?? "";
       const limit = Number(url.searchParams.get("limit") ?? "50");
       try {
-        const data = await ncmPost("/weapi/user/playlist", { uid, limit, offset: 0 });
+        const data = await post("/weapi/user/playlist", { uid, limit, offset: 0 });
         console.log("[ncm] user/playlist response status:", data?.code);
         const playlists = (data?.playlist ?? []).map((p) => ({
           id: String(p.id),
@@ -225,13 +239,13 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ error: "missing ids" }));
         return;
       }
-      const data = await ncmPost("/weapi/v3/song/detail", {
+      const data = await post("/weapi/v3/song/detail", {
         c: JSON.stringify(idList.map(id => ({ id }))),
       });
       const songs = (data?.songs ?? []).map(mapSong);
       res.end(JSON.stringify({ songs }));
     } else if (url.pathname === "/recommend/songs") {
-      const data = await ncmPost("/weapi/v3/playlist/detail", { id: "3778678", n: 100000, s: 8 });
+      const data = await post("/weapi/v3/playlist/detail", { id: "3778678", n: 100000, s: 8 });
       res.end(JSON.stringify({ data: { dailySongs: (data?.playlist?.tracks ?? []).slice(0, 30).map(mapSong) } }));
     } else if (url.pathname === "/audio") {
       // Audio proxy endpoint - fetches audio from CDN with multi-source fallback
@@ -241,7 +255,7 @@ const server = http.createServer(async (req, res) => {
 
       // Get song URL from NCM API
       const br = url.searchParams.get("br") ?? "320000";
-      let data = await ncmPost("/weapi/song/enhance/player/url/v1", {
+      let data = await post("/weapi/song/enhance/player/url/v1", {
         ids: [id],
         level: "exhigh",
         encodeType: "mp3",
@@ -253,7 +267,7 @@ const server = http.createServer(async (req, res) => {
       // If no URL from weapi, try alternative endpoints
       if (!audioUrl) {
         try {
-          const altData = await ncmPost("/weapi/song/enhance/player/url", {
+          const altData = await post("/weapi/song/enhance/player/url", {
             ids: [id],
             br: Number(br),
           });
@@ -272,7 +286,7 @@ const server = http.createServer(async (req, res) => {
         headers: {
           "User-Agent": AGENT,
           Referer: "https://music.163.com/",
-          Cookie: NCM_COOKIE,
+          ...(cookie ? { Cookie: cookie } : {}),
         },
       });
 
@@ -366,4 +380,4 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`[ncm] API server on http://localhost:${PORT}`));
+server.listen(PORT, HOST, () => console.log(`[ncm] API server on http://${HOST}:${PORT}`));
