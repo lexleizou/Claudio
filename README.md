@@ -15,7 +15,7 @@
 
 把多年歌单蒸馏成一个会看场景、会说话、会选歌的个人 AI 电台。
 
-Claudio 通过 Claude AI 根据你的口味、天气、时段和实时指令生成播放计划与 DJ 串词，再经 Fish Audio 合成语音播报，带来沉浸式电台体验。
+Claudio 通过可切换的大模型（Anthropic、OpenAI/Codex 或 OpenAI-compatible）根据你的口味、天气、时段和实时指令生成播放计划与 DJ 串词，再经 Fish Audio 合成语音播报，带来沉浸式电台体验。
 
 </div>
 
@@ -27,7 +27,7 @@ Claudio 通过 Claude AI 根据你的口味、天气、时段和实时指令生�
 
 | | Feature | Description |
 |:---:|:---|:---|
-| 🤖 | **AI DJ 串词** | Claude 自动生成主持词、天气提醒、音乐介绍，TTS 语音播报 |
+| 🤖 | **AI DJ 串词** | 可切换大模型自动生成主持词、天气提醒、音乐介绍，TTS 语音播报 |
 | 🎯 | **场景感知** | 结合天气、时段、日程动态调整音乐风格和推荐 |
 | 💬 | **自然语言点歌** | 输入「来点适合写代码的歌」即可调整播放风格 |
 | 🎶 | **网易云音乐** | 搜索、播放、逐字歌词、歌单管理、收藏、灰色歌曲解锁 |
@@ -104,7 +104,7 @@ Claudio 通过 Claude AI 根据你的口味、天气、时段和实时指令生�
 ┌───────┴──────────────────────────────────────────────────────┐
 │                  Backend (Fastify + TypeScript)                │
 │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐        │
-│  │ Claude   │ │ NCM      │ │ Fish     │ │ Weather  │        │
+│  │ Multi-LLM│ │ NCM      │ │ Fish     │ │ Weather  │        │
 │  │ AI Plan  │ │ Music    │ │ Audio    │ │ Service  │        │
 │  └──────────┘ └──────────┘ └──────────┘ └──────────┘        │
 │           SQLite (better-sqlite3) · TTS · Scheduler          │
@@ -151,13 +151,38 @@ cp apps/server/.env.example apps/server/.env
 
 | 变量 | 说明 | 必填 |
 |:---|:---|:---:|
-| `ANTHROPIC_API_KEY` | Claude AI API Key | ✅ |
-| `ANTHROPIC_BASE_URL` | Claude API Base URL | ✅ |
+| `LLM_PROVIDER` | `anthropic` / `openai` / `openai-compatible`，默认 `anthropic` | ✅ |
+| `LLM_API_KEY` | 所选 AI Provider 的 API Key | ✅ |
+| `LLM_BASE_URL` | Provider API 根地址；可包含结尾 `/v1` | ❌ |
+| `LLM_MODEL` | 模型 ID，例如 Claude、Codex、Qwen 或 DeepSeek | ❌ |
 | `FISH_AUDIO_API_KEY` | Fish Audio TTS API Key | ✅ |
 | `FISH_AUDIO_VOICE_ID` | TTS 语音音色 ID | ✅ |
 | `NETEASE_COOKIE` | 网易云音乐 Cookie | ✅ |
 | `WEATHER_API_KEY` | OpenWeather API Key | ❌ |
 | `CITY` | 天气城市（默认 Shanghai） | ❌ |
+
+旧版 `CLAUDE_API_KEY`、`CLAUDE_BASE_URL`、`CLAUDE_MODEL` 仍作为 Anthropic 兼容别名保留。设置页修改 AI Provider 后需重启服务。
+
+#### AI Provider 示例
+
+```bash
+# Anthropic Messages API
+LLM_PROVIDER=anthropic
+LLM_API_KEY=sk-ant-...
+LLM_MODEL=claude-sonnet-4-20250514
+
+# OpenAI Responses API（可填写当前账户可用的 Codex 模型 ID）
+LLM_PROVIDER=openai
+LLM_API_KEY=sk-...
+LLM_BASE_URL=https://api.openai.com
+LLM_MODEL=gpt-5.3-codex
+
+# Qwen / DeepSeek / LiteLLM / 其他 OpenAI-compatible 网关
+LLM_PROVIDER=openai-compatible
+LLM_API_KEY=...
+LLM_BASE_URL=https://your-gateway.example.com/v1
+LLM_MODEL=your-model-id
+```
 
 ---
 
@@ -170,7 +195,8 @@ Claudio/
 │   │   ├── src/
 │   │   │   ├── routes/            # API 路由 (dispatch, audio, playlist, profile...)
 │   │   │   ├── services/          # 业务逻辑
-│   │   │   │   ├── claude.service.ts    # AI 规划 + DJ 串词
+│   │   │   │   ├── llm.service.ts       # Provider-neutral AI 规划 + DJ 串词
+│   │   │   │   ├── llm-client.ts        # Anthropic / OpenAI / OpenAI-compatible 协议
 │   │   │   │   ├── ncm.service.ts       # 网易云音乐 API
 │   │   │   │   ├── fish-audio.service.ts # TTS 语音合成
 │   │   │   │   ├── weather.service.ts    # 天气服务
@@ -203,7 +229,7 @@ Claudio/
 │       │   └── styles/            # 全局 CSS (5000+ 行)
 │       └── vite.config.ts
 ├── start.sh                       # 一键启动脚本
-├── CLAUDE.md                      # Claude Code 项目规范
+├── AGENTS.md                      # Agent 项目规范
 └── pnpm-workspace.yaml
 ```
 
@@ -232,7 +258,7 @@ Claudio/
 | **Frontend** | React 19 · Vite · Zustand · PWA · TypeScript |
 | **Backend** | Fastify · WebSocket · TypeScript |
 | **Database** | SQLite (better-sqlite3) |
-| **AI** | Anthropic Claude API |
+| **AI** | Anthropic Messages · OpenAI Responses · OpenAI-compatible Chat Completions |
 | **Music** | 网易云音乐 + UnblockNeteaseMusic |
 | **TTS** | Fish Audio / Edge TTS |
 | **Package** | pnpm workspace (monorepo) |
@@ -254,7 +280,7 @@ Claudio/
 lerp 平滑跟随 (0.12 系数)，不遮挡内容。
 
 ### 🤖 AI Planning
-Claude AI 根据当前场景（天气/时段/用户偏好）生成播放计划，自动插入 DJ 串词，通过 Fish Audio 合成自然语音播报。
+所选 AI Provider 根据当前场景（天气/时段/用户偏好）生成播放计划，自动插入 DJ 串词，通过 Fish Audio 合成自然语音播报。Anthropic 使用 Messages API，OpenAI/Codex 使用 Responses API，Qwen、DeepSeek 与网关使用 OpenAI-compatible Chat Completions。
 
 ### 🎨 Color Extraction
 封面图片通过 Canvas + K-Means (k=3) 聚类提取主色调，`boostSaturation` 确保提取色足够鲜艳。
