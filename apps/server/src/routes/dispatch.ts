@@ -1,5 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import {
+  detectNcmPlaylistIntent,
+  handleNcmPlaylistIntent,
+} from "../services/ncm-playlist-intent.js";
 
 const DispatchSchema = z.object({
   message: z.string().min(1).max(500),
@@ -79,7 +83,16 @@ export async function dispatchRoutes(app: FastifyInstance) {
     const { message } = DispatchSchema.parse(request.body);
     const trimmed = message.trim();
 
-    // 1. Command fast-path
+    // 1. Logged-in NetEase playlist fast-path. This must run before ordinary
+    // search so phrases such as "查找我的歌单" never get delegated to the LLM.
+    const playlistIntent = detectNcmPlaylistIntent(trimmed);
+    if (playlistIntent) {
+      const { ncm, playlist } = app.services;
+      const result = await handleNcmPlaylistIntent(playlistIntent, ncm, playlist);
+      return reply.send(result);
+    }
+
+    // 2. Command fast-path
     const cmd = detectCommand(trimmed);
     if (cmd) {
       const { action } = cmd;
@@ -99,7 +112,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
       return reply.send({ type: "command", action: cmd.action, message: cmd.message });
     }
 
-    // 2. Search fast-path
+    // 3. Search fast-path
     const searchQuery = detectSearch(trimmed);
     if (searchQuery) {
       const { ncm } = app.services;
@@ -107,7 +120,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
       return reply.send({ type: "search", query: searchQuery, results });
     }
 
-    // 3. Natural language -> LLM structured reply (SSE stream)
+    // 4. Natural language -> LLM structured reply (SSE stream)
     const { llm, context, ncm } = app.services;
 
     reply.raw.writeHead(200, {

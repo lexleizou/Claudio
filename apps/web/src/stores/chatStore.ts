@@ -142,6 +142,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
                             text: aiMsg.text,
                             meta: aiMsg.songs,
                         }).catch(() => {});
+                    } else if (data.type === "playlist_list" || data.type === "playlist_import") {
+                        const aiMsg: ChatMessage = {
+                            id: `ai_${Date.now()}`,
+                            role: "ai",
+                            text: typeof data.message === "string" ? data.message : "",
+                            ts: Date.now(),
+                        };
+                        set((s) => ({
+                            messages: [...s.messages, aiMsg],
+                        }));
+                        api.saveChatMessage({
+                            id: aiMsg.id,
+                            role: "ai",
+                            text: aiMsg.text,
+                        }).catch(() => {});
+                        if (data.type === "playlist_import" && data.playlistId) {
+                            useToastStore.getState().addToast(data.message || "歌单导入成功", "success");
+                        }
                     }
                     return;
                 }
