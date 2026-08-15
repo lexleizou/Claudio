@@ -1,8 +1,8 @@
-import { writeFile, unlink, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
+import { LlmApiClient, type LlmClientConfig } from "./llm-client.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -47,7 +47,7 @@ export interface PlanResponse {
     memory?: Array<{ file: string; add: string }>;
 }
 
-export interface ClaudeService {
+export interface LlmService {
     generatePlan(request: PlanRequest, context: string): Promise<PlanResponse>;
     generatePlanStream(
         request: PlanRequest,
@@ -61,7 +61,7 @@ export interface ClaudeService {
     ): Promise<ChatReply>;
 }
 
-export class MockClaudeService implements ClaudeService {
+export class MockLlmService implements LlmService {
     async generatePlan(request: PlanRequest, _context: string): Promise<PlanResponse> {
         const songs = [
             { query: "轻音乐", reason: "适合当前放松场景" },
@@ -123,7 +123,7 @@ export class MockClaudeService implements ClaudeService {
     }
 }
 
-interface ClaudeRawResponse {
+interface LlmRawResponse {
     summary: string;
     scene: string;
     segue?: string;
@@ -132,18 +132,13 @@ interface ClaudeRawResponse {
     memory?: Array<{ file: string; add: string }>;
 }
 
-export class ClaudeApiService implements ClaudeService {
-    private apiKey: string;
-    private baseUrl: string;
-    private model: string;
+export class ApiLlmService implements LlmService {
+    private client: LlmApiClient;
     private systemPrompt: string;
-
     private chatSystemPrompt: string;
 
-    constructor(config: { apiKey: string; baseUrl: string; model: string }, systemPrompt: string) {
-        this.apiKey = config.apiKey;
-        this.baseUrl = config.baseUrl;
-        this.model = config.model;
+    constructor(config: LlmClientConfig, systemPrompt: string) {
+        this.client = new LlmApiClient(config);
         this.systemPrompt = systemPrompt;
         this.chatSystemPrompt = this.buildChatSystemPrompt();
     }
@@ -185,21 +180,22 @@ export class ClaudeApiService implements ClaudeService {
 
     async generatePlan(request: PlanRequest, context: string): Promise<PlanResponse> {
         const userMessage = this.buildUserMessage(request, context);
-        let rawResponse: ClaudeRawResponse | null = null;
+        let rawResponse: LlmRawResponse | null = null;
 
         for (let attempt = 0; attempt < 2; attempt++) {
             try {
-                const response = await this.callClaude(
+                const response = await this.client.complete(
+                    this.systemPrompt,
                     attempt === 0 ? userMessage : `${userMessage}\n\n请只返回 JSON，不要添加任何其他文字。`
                 );
-                console.log("[claude] Raw response:", response.substring(0, 200));
+                console.log("[llm] Raw response:", response.substring(0, 200));
                 rawResponse = this.extractJson(response);
                 if (rawResponse) {
-                    console.log("[claude] Parsed JSON:", JSON.stringify(rawResponse).substring(0, 200));
+                    console.log("[llm] Parsed JSON:", JSON.stringify(rawResponse).substring(0, 200));
                     break;
                 }
             } catch (err) {
-                console.error("[claude] Attempt", attempt, "failed:", err);
+                console.error("[llm] Attempt", attempt, "failed:", err);
                 if (attempt === 1) break;
             }
         }
@@ -216,7 +212,7 @@ export class ClaudeApiService implements ClaudeService {
     }
 
     /**
-     * Streaming version: calls Claude API with stream=true, forwards text chunks
+     * Streaming version: calls the selected LLM provider and forwards text chunks
      * via onChunk callback in real-time, then parses the final JSON plan.
      */
     async generatePlanStream(
@@ -228,9 +224,9 @@ export class ClaudeApiService implements ClaudeService {
         let fullText = "";
 
         try {
-            fullText = await this.callClaudeStream(userMessage, onChunk);
+            fullText = await this.client.stream(this.systemPrompt, userMessage, onChunk);
         } catch (err) {
-            console.error("[claude-stream] Streaming failed, falling back to sync:", err);
+            console.error("[llm-stream] Streaming failed, falling back to sync:", err);
             return this.generatePlan(request, context);
         }
 
@@ -240,7 +236,7 @@ export class ClaudeApiService implements ClaudeService {
         if (!rawResponse) {
             // If no JSON found, the entire response is conversational text
             // Return a fallback plan
-            console.warn("[claude-stream] No JSON plan found in response");
+            console.warn("[llm-stream] No JSON plan found in response");
             return {
                 summary: fullText || "已为你生成播放计划",
                 scene: request.scene ?? "default",
@@ -249,84 +245,6 @@ export class ClaudeApiService implements ClaudeService {
         }
 
         return this.transformResponse(rawResponse, request);
-    }
-
-    private async callClaudeStream(
-        userMessage: string,
-        onChunk: (text: string) => void
-    ): Promise<string> {
-        const url = `${this.baseUrl}/v1/messages`;
-
-        const bodyObj = {
-            model: this.model,
-            max_tokens: 4096,
-            stream: true,
-            system: this.systemPrompt,
-            messages: [{ role: "user", content: userMessage }],
-        };
-
-        const tmpFile = join(tmpdir(), `claude-stream-${Date.now()}.json`);
-        await writeFile(tmpFile, JSON.stringify(bodyObj), "utf-8");
-
-        try {
-            const response = await fetch(url, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "x-api-key": this.apiKey,
-                    "anthropic-version": "2023-06-01",
-                },
-                body: JSON.stringify(bodyObj),
-                signal: AbortSignal.timeout(120000),
-            });
-
-            if (!response.ok) {
-                const errText = await response.text();
-                throw new Error(`Claude API ${response.status}: ${errText.substring(0, 200)}`);
-            }
-
-            const reader = response.body?.getReader();
-            if (!reader) throw new Error("No response body");
-
-            const decoder = new TextDecoder();
-            let buffer = "";
-            let fullText = "";
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split("\n");
-                buffer = lines.pop() ?? "";
-
-                for (const line of lines) {
-                    const trimmed = line.trim();
-                    if (!trimmed || !trimmed.startsWith("data:")) continue;
-
-                    const data = trimmed.slice(5).trim();
-                    if (data === "[DONE]") continue;
-
-                    try {
-                        const event = JSON.parse(data);
-
-                        if (event.type === "content_block_delta") {
-                            const text = event.delta?.text;
-                            if (text) {
-                                fullText += text;
-                                onChunk(text);
-                            }
-                        }
-                    } catch {
-                        // Skip unparseable lines
-                    }
-                }
-            }
-
-            return fullText;
-        } finally {
-            await unlink(tmpFile).catch(() => {});
-        }
     }
 
     private buildUserMessage(request: PlanRequest, context: string): string {
@@ -338,69 +256,15 @@ export class ClaudeApiService implements ClaudeService {
         return parts.join("\n\n");
     }
 
-    private async callClaude(userMessage: string): Promise<string> {
-        const maxRetries = 3;
-        let lastError: Error | null = null;
-
-        for (let attempt = 0; attempt < maxRetries; attempt++) {
-            try {
-                const bodyStr = JSON.stringify({
-                    model: this.model,
-                    max_tokens: 4096,
-                    system: this.systemPrompt,
-                    messages: [{ role: "user", content: userMessage }],
-                });
-
-                const tmpFile = join(tmpdir(), `claude-body-${Date.now()}-${attempt}.json`);
-                await writeFile(tmpFile, bodyStr, "utf-8");
-
-                try {
-                    const url = `${this.baseUrl}/v1/messages`;
-                    console.log(`[claude] Attempt ${attempt + 1}: POST ${url}, key=${this.apiKey.substring(0, 8)}...`);
-
-                    const response = await fetch(url, {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            "x-api-key": this.apiKey,
-                            "anthropic-version": "2023-06-01",
-                        },
-                        body: bodyStr,
-                        signal: AbortSignal.timeout(65000),
-                    });
-
-                    if (!response.ok) {
-                        const errText = await response.text();
-                        throw new Error(`Claude API ${response.status}: ${errText.substring(0, 200)}`);
-                    }
-
-                    const parsed = await response.json() as { content?: Array<{ type?: string; text?: string }> };
-                    const textContent = parsed?.content?.find((c) => c.type === "text" || !c.type);
-                    return textContent?.text ?? "";
-                } finally {
-                    await unlink(tmpFile).catch(() => {});
-                }
-            } catch (err) {
-                lastError = err as Error;
-                console.error(`[claude] Attempt ${attempt + 1}/${maxRetries} failed:`, (err as Error).message);
-                if (attempt < maxRetries - 1) {
-                    await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
-                }
-            }
-        }
-
-        throw lastError || new Error("Claude API failed after all retries");
-    }
-
-    private extractJson(text: string): ClaudeRawResponse | null {
+    private extractJson(text: string): LlmRawResponse | null {
         try {
-            return JSON.parse(text) as ClaudeRawResponse;
+            return JSON.parse(text) as LlmRawResponse;
         } catch {}
 
         const match = text.match(/```(?:json)?\s*([\s\S]*?)```/);
         if (match?.[1]) {
             try {
-                return JSON.parse(match[1].trim()) as ClaudeRawResponse;
+                return JSON.parse(match[1].trim()) as LlmRawResponse;
             } catch {}
         }
 
@@ -408,14 +272,14 @@ export class ClaudeApiService implements ClaudeService {
         const end = text.lastIndexOf("}");
         if (start >= 0 && end > start) {
             try {
-                return JSON.parse(text.slice(start, end + 1)) as ClaudeRawResponse;
+                return JSON.parse(text.slice(start, end + 1)) as LlmRawResponse;
             } catch {}
         }
 
         return null;
     }
 
-    private transformResponse(raw: ClaudeRawResponse, request: PlanRequest): PlanResponse {
+    private transformResponse(raw: LlmRawResponse, request: PlanRequest): PlanResponse {
         const items: PlanItem[] = [];
 
         if (request.withDj && raw.djLines) {
@@ -474,8 +338,8 @@ export class ClaudeApiService implements ClaudeService {
 
         const userMessage = context ? `${context}\n\n用户说：${message}` : message;
 
-        // Stream the response
-        const fullText = await this.callChatStream(userMessage, systemPrompt, onChunk);
+        // Stream the response through the selected provider.
+        const fullText = await this.client.stream(systemPrompt, userMessage, onChunk);
 
         // Try to parse structured JSON reply
         const parsed = this.extractChatReply(fullText);
@@ -485,77 +349,6 @@ export class ClaudeApiService implements ClaudeService {
 
         // Fallback: treat entire text as `say`
         return { say: fullText || "好的，收到~" };
-    }
-
-    private async callChatStream(
-        userMessage: string,
-        systemPrompt: string,
-        onChunk: (text: string) => void
-    ): Promise<string> {
-        const url = `${this.baseUrl}/v1/messages`;
-
-        const bodyObj = {
-            model: this.model,
-            max_tokens: 4096,
-            stream: true,
-            system: systemPrompt,
-            messages: [{ role: "user", content: userMessage }],
-        };
-
-        const response = await fetch(url, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "x-api-key": this.apiKey,
-                "anthropic-version": "2023-06-01",
-            },
-            body: JSON.stringify(bodyObj),
-            signal: AbortSignal.timeout(120000),
-        });
-
-        if (!response.ok) {
-            const errText = await response.text();
-            throw new Error(`Claude API ${response.status}: ${errText.substring(0, 200)}`);
-        }
-
-        const reader = response.body?.getReader();
-        if (!reader) throw new Error("No response body");
-
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let fullText = "";
-
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop() ?? "";
-
-            for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed || !trimmed.startsWith("data:")) continue;
-
-                const data = trimmed.slice(5).trim();
-                if (data === "[DONE]") continue;
-
-                try {
-                    const event = JSON.parse(data);
-                    if (event.type === "content_block_delta") {
-                        const text = event.delta?.text;
-                        if (text) {
-                            fullText += text;
-                            onChunk(text);
-                        }
-                    }
-                } catch {
-                    // Skip unparseable lines
-                }
-            }
-        }
-
-        return fullText;
     }
 
     private extractChatReply(text: string): ChatReply | null {

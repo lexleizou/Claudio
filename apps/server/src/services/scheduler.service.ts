@@ -1,7 +1,7 @@
 import cron, { type ScheduledTask } from "node-cron";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { ClaudeService } from "./claude.service.js";
+import type { LlmService } from "./llm.service.js";
 import type { ContextService } from "./context.service.js";
 import { setSetting, getSetting } from "../db/settings.repo.js";
 import { getRecentPlays, getFavorites } from "../db/plays.repo.js";
@@ -46,12 +46,12 @@ export class MockSchedulerService implements SchedulerService {
 
 export class CronSchedulerService implements SchedulerService {
   private tasks: ScheduledTask[] = [];
-  private claude: ClaudeService;
+  private llm: LlmService;
   private context: ContextService;
   private statuses: Map<TaskName, TaskStatus> = new Map();
 
-  constructor(deps: { claude: ClaudeService; context: ContextService }) {
-    this.claude = deps.claude;
+  constructor(deps: { llm: LlmService; context: ContextService }) {
+    this.llm = deps.llm;
     this.context = deps.context;
   }
 
@@ -99,7 +99,7 @@ export class CronSchedulerService implements SchedulerService {
     try {
       console.log("[scheduler] generating morning plan...");
       const contextStr = await this.context.buildContext("生成早晨播放计划", "morning");
-      const plan = await this.claude.generatePlan(
+      const plan = await this.llm.generatePlan(
         { trigger: "scheduled", maxSongs: 8, withDj: true, scene: "morning" },
         contextStr
       );
@@ -176,7 +176,7 @@ export class CronSchedulerService implements SchedulerService {
 请返回JSON格式: { "name": "每日推荐", "description": "...", "songs": [{ "title": "...", "artist": "..." }] }`;
 
       const contextStr = await this.context.buildContext(prompt, "daily-playlist");
-      const plan = await this.claude.generatePlan(
+      const plan = await this.llm.generatePlan(
         { trigger: "scheduled", maxSongs: 8, withDj: false, scene: "daily-playlist" },
         contextStr
       );
@@ -209,7 +209,7 @@ ${chatSummary || "无"}
 只返回JSON: { "mood": "情绪标签", "confidence": 0.8 }`;
 
       const contextStr = await this.context.buildContext(prompt, "mood-check");
-      const plan = await this.claude.generatePlan(
+      const plan = await this.llm.generatePlan(
         { trigger: "scheduled", maxSongs: 0, withDj: false, scene: "mood-check" },
         contextStr
       );
@@ -240,7 +240,7 @@ ${chatSummary || "无"}
 请返回JSON: { "profile": "用DJ口吻写的品味总结（200字以内）", "topGenres": ["genre1", "genre2"], "moodKeywords": ["keyword1", "keyword2"] }`;
 
       const contextStr = await this.context.buildContext(prompt, "taste-profile");
-      const plan = await this.claude.generatePlan(
+      const plan = await this.llm.generatePlan(
         { trigger: "scheduled", maxSongs: 0, withDj: false, scene: "taste-profile" },
         contextStr
       );

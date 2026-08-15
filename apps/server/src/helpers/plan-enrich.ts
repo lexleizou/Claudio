@@ -1,4 +1,4 @@
-import type { PlanItem } from "../services/claude.service.js";
+import type { PlanItem } from "../services/llm.service.js";
 import type { NcmService } from "../services/ncm.service.js";
 import type { TtsService } from "../services/tts.service.js";
 
