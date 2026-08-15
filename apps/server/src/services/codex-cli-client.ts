@@ -103,6 +103,25 @@ export class CodexCliClient implements LlmTextClient {
         }
     }
 
+    static async startOAuthLogin(command = "codex"): Promise<number | undefined> {
+        return new Promise((resolve, reject) => {
+            const child = spawn(
+                command,
+                ["login", "-c", 'forced_login_method="chatgpt"'],
+                {
+                    env: oauthOnlyEnv(),
+                    detached: false,
+                    stdio: "ignore",
+                }
+            );
+            child.once("error", reject);
+            child.once("spawn", () => {
+                child.unref();
+                resolve(child.pid);
+            });
+        });
+    }
+
     async complete(systemPrompt: string, userMessage: string): Promise<string> {
         return this.stream(systemPrompt, userMessage, () => {});
     }

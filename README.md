@@ -173,7 +173,8 @@ LLM_API_KEY=sk-ant-...
 LLM_MODEL=claude-sonnet-4-20250514
 
 # Codex：复用本机 ChatGPT OAuth，不填写 API Key
-codex login
+npm install -g @openai/codex@latest
+codex login  # 也可在 Claudio 设置页点击「使用 ChatGPT 登录」
 LLM_PROVIDER=codex
 LLM_MODEL=gpt-5.3-codex
 

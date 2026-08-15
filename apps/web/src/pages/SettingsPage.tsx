@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from "react";
-import { api, type HealthResponse } from "../api/client";
+import { api, type CodexOAuthStatus, type HealthResponse } from "../api/client";
 import { useI18n } from "../i18n/context";
 
 const MASKED_SETTING = "***已配置***";
@@ -32,6 +32,9 @@ type Field = {
 export default function SettingsPage() {
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [codexOAuth, setCodexOAuth] = useState<CodexOAuthStatus | null>(null);
+  const [codexLoginPending, setCodexLoginPending] = useState(false);
+  const [codexLoginMessage, setCodexLoginMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(null);
@@ -41,7 +44,35 @@ export default function SettingsPage() {
   useEffect(() => {
     api.getSettings().then(setSettings).catch(console.error);
     api.getHealth().then(setHealth).catch(console.error);
+    api.getCodexOAuthStatus().then(setCodexOAuth).catch(console.error);
   }, []);
+
+  useEffect(() => {
+    if (!codexLoginPending) return;
+
+    const poll = window.setInterval(async () => {
+      try {
+        const status = await api.getCodexOAuthStatus();
+        setCodexOAuth(status);
+        if (status.authenticated) {
+          setCodexLoginPending(false);
+          setCodexLoginMessage("ChatGPT OAuth 登录成功，现在可以直接使用 AI。");
+        }
+      } catch (error) {
+        console.error("Codex OAuth status check failed:", error);
+      }
+    }, 2000);
+
+    const timeout = window.setTimeout(() => {
+      setCodexLoginPending(false);
+      setCodexLoginMessage("登录仍未完成，可完成浏览器授权后刷新页面检查状态。");
+    }, 120_000);
+
+    return () => {
+      window.clearInterval(poll);
+      window.clearTimeout(timeout);
+    };
+  }, [codexLoginPending]);
 
   const updateSetting = useCallback((key: string, value: string) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
@@ -75,6 +106,24 @@ export default function SettingsPage() {
     updateSetting("llm_base_url", defaults.baseUrl);
     updateSetting("llm_model", defaults.model);
   }, [updateSetting]);
+
+  const startCodexLogin = useCallback(async () => {
+    const isReauthentication = codexOAuth?.authenticated === true;
+    setCodexLoginPending(true);
+    setCodexLoginMessage("正在打开 ChatGPT OAuth 登录页面…");
+    try {
+      const result = await api.startCodexOAuthLogin();
+      if (isReauthentication) {
+        setCodexLoginPending(false);
+        setCodexLoginMessage("已打开重新登录页面；当前 OAuth 会话在新授权完成前仍可使用。");
+      } else {
+        setCodexLoginMessage(result.message);
+      }
+    } catch (error) {
+      setCodexLoginPending(false);
+      setCodexLoginMessage(error instanceof Error ? error.message : "无法启动 Codex OAuth");
+    }
+  }, [codexOAuth?.authenticated]);
 
   const selectedLlmProvider = settings["llm_provider"] ?? "anthropic";
 
@@ -216,8 +265,33 @@ export default function SettingsPage() {
                     </div>
                   ))}
                   {serviceKey === "llm" && selectedLlmProvider === "codex" && (
-                    <div className="setting-hint">
-                      Codex uses the local <code>codex login</code> ChatGPT OAuth session. Claudio never reads or stores the OAuth token.
+                    <div className="codex-oauth-card">
+                      <div className="codex-oauth-status">
+                        <span className={`codex-oauth-indicator ${codexOAuth?.authenticated ? "connected" : ""}`} />
+                        <span>
+                          {!codexOAuth?.available
+                            ? "未检测到 Codex CLI"
+                            : codexOAuth.authenticated
+                              ? "已通过 ChatGPT OAuth 登录"
+                              : "尚未登录 ChatGPT OAuth"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="codex-oauth-button"
+                        disabled={codexLoginPending || !codexOAuth?.available}
+                        onClick={startCodexLogin}
+                      >
+                        {codexLoginPending
+                          ? "等待浏览器授权…"
+                          : codexOAuth?.authenticated
+                            ? "重新登录 ChatGPT"
+                            : "使用 ChatGPT 登录"}
+                      </button>
+                      {codexLoginMessage && <div className="setting-hint">{codexLoginMessage}</div>}
+                      <div className="setting-hint">
+                        Claudio 仅调用本机 Codex CLI，不读取或保存 OAuth Token。
+                      </div>
                     </div>
                   )}
                   {serviceKey === "llm" && (

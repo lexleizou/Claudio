@@ -1823,6 +1823,54 @@ body::after {
   line-height: 1.5;
 }
 
+.codex-oauth-card {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-deep);
+}
+
+.codex-oauth-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.codex-oauth-indicator {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--yellow);
+  box-shadow: 0 0 4px rgba(250, 204, 21, 0.3);
+}
+
+.codex-oauth-indicator.connected {
+  background: var(--mint);
+  box-shadow: 0 0 6px var(--mint-glow);
+}
+
+.codex-oauth-button {
+  width: fit-content;
+  padding: 8px 12px;
+  border: 1px solid var(--mint-dim);
+  border-radius: var(--radius-sm);
+  background: var(--mint-subtle);
+  color: var(--mint);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.codex-oauth-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 /* ── Toggle Switch ── */
 .setting-toggle-row {
   display: flex;

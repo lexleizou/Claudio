@@ -83,6 +83,12 @@ export interface HealthResponse {
     services: Record<string, string>;
 }
 
+export interface CodexOAuthStatus {
+    available: boolean;
+    authenticated: boolean;
+    detail: string;
+}
+
 export interface RecentPlay {
     id: string;
     songId: string | null;
@@ -392,6 +398,12 @@ export const api = {
         request<{ ok: boolean }>("/api/settings", {
             method: "PUT",
             body: JSON.stringify(body),
+        }),
+    getCodexOAuthStatus: () =>
+        request<CodexOAuthStatus>("/api/codex/oauth/status"),
+    startCodexOAuthLogin: () =>
+        request<{ ok: boolean; status: string; message: string }>("/api/codex/oauth/login", {
+            method: "POST",
         }),
     getProfile: () =>
         request<{

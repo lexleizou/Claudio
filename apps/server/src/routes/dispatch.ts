@@ -44,6 +44,20 @@ function detectSearch(text: string): string | null {
   return null;
 }
 
+function userFacingAiError(error: unknown): string {
+  const detail = error instanceof Error ? error.message : String(error);
+  if (/models cache|supports_reasoning_summaries/i.test(detail)) {
+    return "Codex CLI 版本过旧，请升级后重试";
+  }
+  if (/not logged in|oauth|authentication/i.test(detail)) {
+    return "Codex 尚未登录，请前往设置完成 ChatGPT OAuth";
+  }
+  if (/model.*(?:not found|unsupported)|unknown model/i.test(detail)) {
+    return "当前 Codex 模型不可用，请在设置中更换模型";
+  }
+  return "AI 调用失败，请检查设置页的 Provider 状态后重试";
+}
+
 export async function dispatchRoutes(app: FastifyInstance) {
   // GET /api/song/cover?id=xxx — fetch cover URL by NCM song ID
   app.get<{ Querystring: { id: string } }>("/api/song/cover", async (request, reply) => {
@@ -158,7 +172,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
       }
     } catch (err) {
       console.error("[dispatch] Error:", err);
-      sendEvent("error", { message: "抱歉，出了点问题，请再试一次" });
+      sendEvent("error", { message: userFacingAiError(err) });
     } finally {
       reply.raw.end();
     }
