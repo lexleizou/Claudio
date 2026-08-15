@@ -6,6 +6,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
+    "test": "tsx --test src/services/llm-client.test.ts",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit"
   },
