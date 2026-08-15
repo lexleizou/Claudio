@@ -2,7 +2,11 @@ import { readFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { LlmApiClient, type LlmClientConfig } from "./llm-client.js";
+import {
+    LlmApiClient,
+    type LlmClientConfig,
+    type LlmTextClient,
+} from "./llm-client.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -132,13 +136,15 @@ interface LlmRawResponse {
     memory?: Array<{ file: string; add: string }>;
 }
 
-export class ApiLlmService implements LlmService {
-    private client: LlmApiClient;
+export class ProviderLlmService implements LlmService {
+    private client: LlmTextClient;
     private systemPrompt: string;
     private chatSystemPrompt: string;
 
-    constructor(config: LlmClientConfig, systemPrompt: string) {
-        this.client = new LlmApiClient(config);
+    constructor(configOrClient: LlmClientConfig | LlmTextClient, systemPrompt: string) {
+        this.client = "complete" in configOrClient
+            ? configOrClient
+            : new LlmApiClient(configOrClient);
         this.systemPrompt = systemPrompt;
         this.chatSystemPrompt = this.buildChatSystemPrompt();
     }

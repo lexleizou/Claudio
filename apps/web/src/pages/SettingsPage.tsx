@@ -3,6 +3,12 @@ import { api, type HealthResponse } from "../api/client";
 import { useI18n } from "../i18n/context";
 
 const MASKED_SETTING = "***已配置***";
+const LLM_DEFAULTS: Record<string, { baseUrl: string; model: string }> = {
+  anthropic: { baseUrl: "https://api.anthropic.com", model: "claude-sonnet-4-20250514" },
+  codex: { baseUrl: "", model: "gpt-5.3-codex" },
+  openai: { baseUrl: "https://api.openai.com", model: "gpt-5.3" },
+  "openai-compatible": { baseUrl: "", model: "" },
+};
 
 const SERVICE_META: Record<string, { icon: string; label: string }> = {
   ncm:       { icon: "☁️",  label: "Netease Cloud Music" },
@@ -20,6 +26,7 @@ type Field = {
   placeholder?: string;
   defaultValue?: string;
   options?: Array<{ value: string; label: string }>;
+  hiddenFor?: string[];
 };
 
 export default function SettingsPage() {
@@ -62,6 +69,15 @@ export default function SettingsPage() {
     updateSetting(key, current === "true" ? "false" : "true");
   }, [settings, updateSetting]);
 
+  const updateLlmProvider = useCallback((provider: string) => {
+    const defaults = LLM_DEFAULTS[provider] ?? { baseUrl: "", model: "" };
+    updateSetting("llm_provider", provider);
+    updateSetting("llm_base_url", defaults.baseUrl);
+    updateSetting("llm_model", defaults.model);
+  }, [updateSetting]);
+
+  const selectedLlmProvider = settings["llm_provider"] ?? "anthropic";
+
   // ── fields grouped by service ──
   const serviceFields: Record<string, Field[]> = {
     llm: [
@@ -72,13 +88,14 @@ export default function SettingsPage() {
         service: "llm",
         defaultValue: "anthropic",
         options: [
-          { value: "anthropic", label: "Anthropic (Messages API)" },
-          { value: "openai", label: "OpenAI (Responses API / Codex)" },
+          { value: "anthropic", label: "Anthropic (Messages API Key)" },
+          { value: "codex", label: "Codex (ChatGPT OAuth via local CLI)" },
+          { value: "openai", label: "OpenAI (Responses API Key)" },
           { value: "openai-compatible", label: "OpenAI-compatible (Qwen / DeepSeek / Gateway)" },
         ],
       },
-      { key: "llm_api_key", label: "API Key", sensitive: true, service: "llm", placeholder: "sk-..." },
-      { key: "llm_base_url", label: "Base URL", sensitive: false, service: "llm", placeholder: "https://api.openai.com" },
+      { key: "llm_api_key", label: "API Key", sensitive: true, service: "llm", placeholder: "sk-...", hiddenFor: ["codex"] },
+      { key: "llm_base_url", label: "Base URL", sensitive: false, service: "llm", placeholder: "https://api.openai.com", hiddenFor: ["codex"] },
       { key: "llm_model", label: "Model", sensitive: false, service: "llm", placeholder: "claude-… / gpt-… / qwen-… / deepseek-…" },
     ],
     ncm: [
@@ -131,7 +148,11 @@ export default function SettingsPage() {
                   <div className="status-info">
                     <span className="status-label">{meta.label}</span>
                     <span className="status-value">
-                      {isConnected ? t("connected") : t("mockMode")}
+                      {isConnected
+                        ? t("connected")
+                        : status === "oauth-required"
+                          ? "需要 Codex OAuth"
+                          : t("mockMode")}
                     </span>
                   </div>
                   <div className="status-dot" />
@@ -157,14 +178,22 @@ export default function SettingsPage() {
                   </span>
                 </div>
                 <div className="settings-group-body">
-                  {fields.map((field) => (
+                  {fields
+                    .filter((field) => !field.hiddenFor?.includes(selectedLlmProvider))
+                    .map((field) => (
                     <div key={field.key} className="setting-field">
                       <label>{field.label}</label>
                       {field.options ? (
                         <select
                           className="setting-select"
                           value={settings[field.key] ?? field.defaultValue ?? field.options[0]?.value ?? ""}
-                          onChange={(e) => updateSetting(field.key, e.target.value)}
+                          onChange={(e) => {
+                            if (field.key === "llm_provider") {
+                              updateLlmProvider(e.target.value);
+                            } else {
+                              updateSetting(field.key, e.target.value);
+                            }
+                          }}
                         >
                           {field.options.map((option) => (
                             <option key={option.value} value={option.value}>{option.label}</option>
@@ -186,6 +215,11 @@ export default function SettingsPage() {
                       )}
                     </div>
                   ))}
+                  {serviceKey === "llm" && selectedLlmProvider === "codex" && (
+                    <div className="setting-hint">
+                      Codex uses the local <code>codex login</code> ChatGPT OAuth session. Claudio never reads or stores the OAuth token.
+                    </div>
+                  )}
                   {serviceKey === "llm" && (
                     <div className="setting-hint">Restart the server after changing AI provider settings.</div>
                   )}

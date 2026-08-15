@@ -33,7 +33,12 @@ import { historyRoutes } from "./routes/history.js";
 import { preferencesRoutes } from "./routes/preferences.js";
 import { playbackStateRoutes } from "./routes/playback-state.js";
 import { MockNcmService, NeteaseNcmService } from "./services/ncm.service.js";
-import { ApiLlmService, MockLlmService } from "./services/llm.service.js";
+import {
+  ProviderLlmService,
+  MockLlmService,
+  type LlmService,
+} from "./services/llm.service.js";
+import { CodexCliClient } from "./services/codex-cli-client.js";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,31 +70,49 @@ const ncm = config.ncm.apiBaseUrl
   : new MockNcmService();
 const llmProvider = parseLlmProvider(getSetting("llm_provider") ?? config.llm.provider);
 const llmApiKey = getSetting("llm_api_key")
-  ?? getSetting("claude_api_key")
-  ?? config.llm.apiKey;
+  || getSetting("claude_api_key")
+  || config.llm.apiKey;
 const storedLlmBaseUrl = getSetting("llm_base_url") ?? getSetting("claude_base_url");
 const storedLlmModel = getSetting("llm_model") ?? getSetting("claude_model");
 const llmBaseUrl = storedLlmBaseUrl
   || (llmProvider === config.llm.provider ? config.llm.baseUrl : defaultLlmBaseUrl(llmProvider));
 const llmModel = storedLlmModel
   || (llmProvider === config.llm.provider ? config.llm.model : defaultLlmModel(llmProvider));
-if (llmApiKey && (!llmBaseUrl || !llmModel)) {
-  throw new Error(`LLM_BASE_URL and LLM_MODEL are required for provider ${llmProvider}`);
+const systemPrompt = readFileSync(join(__dirname, "prompts/plan-system.md"), "utf-8");
+
+let llm: LlmService = new MockLlmService();
+let llmStatus: "connected" | "mock" | "oauth-required" = "mock";
+
+if (llmProvider === "codex") {
+  const oauth = await CodexCliClient.checkOAuth(config.llm.codexCliPath);
+  if (oauth.authenticated) {
+    llm = new ProviderLlmService(
+      new CodexCliClient({ command: config.llm.codexCliPath, model: llmModel }),
+      systemPrompt
+    );
+    llmStatus = "connected";
+  } else {
+    const reason = oauth.available
+      ? "run `codex login` with ChatGPT OAuth"
+      : `install Codex CLI or set CODEX_CLI_PATH (${oauth.detail})`;
+    app.log.warn(`Codex OAuth is not ready; using mock LLM. Please ${reason}.`);
+    llmStatus = "oauth-required";
+  }
+} else if (llmApiKey) {
+  if (!llmBaseUrl || !llmModel) {
+    throw new Error(`LLM_BASE_URL and LLM_MODEL are required for provider ${llmProvider}`);
+  }
+  llm = new ProviderLlmService(
+    {
+      provider: llmProvider,
+      apiKey: llmApiKey,
+      baseUrl: llmBaseUrl,
+      model: llmModel,
+    },
+    systemPrompt
+  );
+  llmStatus = "connected";
 }
-const llm = llmApiKey
-  ? (() => {
-      const systemPrompt = readFileSync(join(__dirname, "prompts/plan-system.md"), "utf-8");
-      return new ApiLlmService(
-        {
-          provider: llmProvider,
-          apiKey: llmApiKey,
-          baseUrl: llmBaseUrl || defaultLlmBaseUrl(llmProvider),
-          model: llmModel || defaultLlmModel(llmProvider),
-        },
-        systemPrompt
-      );
-    })()
-  : new MockLlmService();
 const fishApiKey = getSetting("fish_audio_api_key") ?? config.fishAudio.apiKey;
 const tts = fishApiKey
   ? new FishTtsService({ apiKey: fishApiKey, voiceId: config.fishAudio.voiceId })
@@ -112,7 +135,7 @@ const context = new ContextService(weather, calendar, profile);
 const playlist = new PlaylistService();
 
 // 调度器需要 LLM 和 context，所以在它们之后创建
-const scheduler = llmApiKey
+const scheduler = llmStatus === "connected"
   ? new CronSchedulerService({ llm, context })
   : new MockSchedulerService();
 
@@ -123,11 +146,11 @@ app.get("/api/health", async () => ({
   timestamp: new Date().toISOString(),
   services: {
     ncm: config.ncm.apiBaseUrl ? "connected" : "mock",
-    llm: llmApiKey ? "connected" : "mock",
+    llm: llmStatus,
     tts: fishApiKey ? "connected" : "mock",
     weather: weatherApiKey ? "connected" : "wttr.in",
     calendar: feishuAppId ? "connected" : "mock",
-    scheduler: llmApiKey ? "cron" : "mock",
+    scheduler: llmStatus === "connected" ? "cron" : "mock",
   },
 }));
 

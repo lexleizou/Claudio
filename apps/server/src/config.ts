@@ -8,6 +8,7 @@ export interface AppConfig {
     apiKey: string;
     baseUrl: string;
     model: string;
+    codexCliPath: string;
   };
   ncm: {
     apiBaseUrl: string;
@@ -35,13 +36,14 @@ export function parseLlmProvider(value?: string): LlmProvider {
   const normalized = value?.trim().toLowerCase() || "anthropic";
   if (
     normalized === "anthropic" ||
+    normalized === "codex" ||
     normalized === "openai" ||
     normalized === "openai-compatible"
   ) {
     return normalized;
   }
   throw new Error(
-    `Unsupported LLM provider "${value}". Use anthropic, openai, or openai-compatible.`
+    `Unsupported LLM provider "${value}". Use anthropic, codex, openai, or openai-compatible.`
   );
 }
 
@@ -49,6 +51,8 @@ export function defaultLlmBaseUrl(provider: LlmProvider): string {
   switch (provider) {
     case "anthropic":
       return "https://api.anthropic.com";
+    case "codex":
+      return "";
     case "openai":
       return "https://api.openai.com";
     case "openai-compatible":
@@ -60,8 +64,10 @@ export function defaultLlmModel(provider: LlmProvider): string {
   switch (provider) {
     case "anthropic":
       return "claude-sonnet-4-20250514";
-    case "openai":
+    case "codex":
       return "gpt-5.3-codex";
+    case "openai":
+      return "gpt-5.3";
     case "openai-compatible":
       return "";
   }
@@ -81,6 +87,7 @@ export function loadConfig(): AppConfig {
         env("CLAUDE_BASE_URL", defaultLlmBaseUrl(provider))
       ),
       model: env("LLM_MODEL", env("CLAUDE_MODEL", defaultLlmModel(provider))),
+      codexCliPath: env("CODEX_CLI_PATH", "codex"),
     },
     ncm: {
       apiBaseUrl: env("NCM_API_BASE_URL", "http://localhost:3000"),

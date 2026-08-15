@@ -85,3 +85,14 @@
 5. Review `git diff upstream/main...HEAD` and verify no changes to `ncm-server.mjs`, `ncm.service.ts`, or `routes/audio.ts`.
 6. Commit documentation as `docs: explain multi-provider AI configuration`.
 7. Push `feat/multi-llm-providers` to `lexleizou/Claudio` without modifying `main` or opening a pull request.
+
+## Amendment: Codex uses ChatGPT OAuth
+
+The original wording grouped Codex under OpenAI Responses API keys. The corrected design keeps the standard `openai` Provider on Responses API keys and adds a separate `codex` Provider that:
+
+1. Reuses the local Codex CLI session created by `codex login`.
+2. Forces `forced_login_method="chatgpt"` and removes API-key environment variables from the child process.
+3. Runs `codex exec --json --ephemeral` in a temporary empty directory with a read-only sandbox.
+4. Never reads, copies, returns, or stores `~/.codex/auth.json` or OAuth tokens.
+5. Shows `oauth-required` health when the CLI is absent or not logged in with ChatGPT.
+6. Leaves all NCM and music implementation files unchanged.

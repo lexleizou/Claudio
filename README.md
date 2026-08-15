@@ -15,7 +15,7 @@
 
 把多年歌单蒸馏成一个会看场景、会说话、会选歌的个人 AI 电台。
 
-Claudio 通过可切换的大模型（Anthropic、OpenAI/Codex 或 OpenAI-compatible）根据你的口味、天气、时段和实时指令生成播放计划与 DJ 串词，再经 Fish Audio 合成语音播报，带来沉浸式电台体验。
+Claudio 通过可切换的大模型（Anthropic、Codex ChatGPT OAuth、OpenAI API 或 OpenAI-compatible）根据你的口味、天气、时段和实时指令生成播放计划与 DJ 串词，再经 Fish Audio 合成语音播报，带来沉浸式电台体验。
 
 </div>
 
@@ -151,10 +151,11 @@ cp apps/server/.env.example apps/server/.env
 
 | 变量 | 说明 | 必填 |
 |:---|:---|:---:|
-| `LLM_PROVIDER` | `anthropic` / `openai` / `openai-compatible`，默认 `anthropic` | ✅ |
-| `LLM_API_KEY` | 所选 AI Provider 的 API Key | ✅ |
-| `LLM_BASE_URL` | Provider API 根地址；可包含结尾 `/v1` | ❌ |
+| `LLM_PROVIDER` | `anthropic` / `codex` / `openai` / `openai-compatible`，默认 `anthropic` | ✅ |
+| `LLM_API_KEY` | API Provider 的密钥；`codex` 模式不需要 | 条件必填 |
+| `LLM_BASE_URL` | API Provider 根地址；`codex` 模式不需要 | ❌ |
 | `LLM_MODEL` | 模型 ID，例如 Claude、Codex、Qwen 或 DeepSeek | ❌ |
+| `CODEX_CLI_PATH` | Codex CLI 可执行文件，默认 `codex` | ❌ |
 | `FISH_AUDIO_API_KEY` | Fish Audio TTS API Key | ✅ |
 | `FISH_AUDIO_VOICE_ID` | TTS 语音音色 ID | ✅ |
 | `NETEASE_COOKIE` | 网易云音乐 Cookie | ✅ |
@@ -171,11 +172,16 @@ LLM_PROVIDER=anthropic
 LLM_API_KEY=sk-ant-...
 LLM_MODEL=claude-sonnet-4-20250514
 
-# OpenAI Responses API（可填写当前账户可用的 Codex 模型 ID）
+# Codex：复用本机 ChatGPT OAuth，不填写 API Key
+codex login
+LLM_PROVIDER=codex
+LLM_MODEL=gpt-5.3-codex
+
+# 标准 OpenAI Responses API（按 API 用量计费）
 LLM_PROVIDER=openai
 LLM_API_KEY=sk-...
 LLM_BASE_URL=https://api.openai.com
-LLM_MODEL=gpt-5.3-codex
+LLM_MODEL=gpt-5.3
 
 # Qwen / DeepSeek / LiteLLM / 其他 OpenAI-compatible 网关
 LLM_PROVIDER=openai-compatible
@@ -197,6 +203,7 @@ Claudio/
 │   │   │   ├── services/          # 业务逻辑
 │   │   │   │   ├── llm.service.ts       # Provider-neutral AI 规划 + DJ 串词
 │   │   │   │   ├── llm-client.ts        # Anthropic / OpenAI / OpenAI-compatible 协议
+│   │   │   │   ├── codex-cli-client.ts  # Codex ChatGPT OAuth CLI 适配
 │   │   │   │   ├── ncm.service.ts       # 网易云音乐 API
 │   │   │   │   ├── fish-audio.service.ts # TTS 语音合成
 │   │   │   │   ├── weather.service.ts    # 天气服务
@@ -258,7 +265,7 @@ Claudio/
 | **Frontend** | React 19 · Vite · Zustand · PWA · TypeScript |
 | **Backend** | Fastify · WebSocket · TypeScript |
 | **Database** | SQLite (better-sqlite3) |
-| **AI** | Anthropic Messages · OpenAI Responses · OpenAI-compatible Chat Completions |
+| **AI** | Anthropic Messages · Codex ChatGPT OAuth · OpenAI Responses · OpenAI-compatible Chat Completions |
 | **Music** | 网易云音乐 + UnblockNeteaseMusic |
 | **TTS** | Fish Audio / Edge TTS |
 | **Package** | pnpm workspace (monorepo) |
@@ -280,7 +287,7 @@ Claudio/
 lerp 平滑跟随 (0.12 系数)，不遮挡内容。
 
 ### 🤖 AI Planning
-所选 AI Provider 根据当前场景（天气/时段/用户偏好）生成播放计划，自动插入 DJ 串词，通过 Fish Audio 合成自然语音播报。Anthropic 使用 Messages API，OpenAI/Codex 使用 Responses API，Qwen、DeepSeek 与网关使用 OpenAI-compatible Chat Completions。
+所选 AI Provider 根据当前场景（天气/时段/用户偏好）生成播放计划，自动插入 DJ 串词，通过 Fish Audio 合成自然语音播报。Anthropic 使用 Messages API；Codex 通过本机 CLI 复用 `codex login` 的 ChatGPT OAuth；标准 OpenAI 使用 Responses API Key；Qwen、DeepSeek 与网关使用 OpenAI-compatible Chat Completions。Claudio 不读取或保存 Codex OAuth Token。
 
 ### 🎨 Color Extraction
 封面图片通过 Canvas + K-Means (k=3) 聚类提取主色调，`boostSaturation` 确保提取色足够鲜艳。

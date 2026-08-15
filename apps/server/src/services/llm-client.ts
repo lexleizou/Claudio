@@ -1,7 +1,17 @@
-export type LlmProvider = "anthropic" | "openai" | "openai-compatible";
+export type LlmApiProvider = "anthropic" | "openai" | "openai-compatible";
+export type LlmProvider = LlmApiProvider | "codex";
+
+export interface LlmTextClient {
+  complete(systemPrompt: string, userMessage: string): Promise<string>;
+  stream(
+    systemPrompt: string,
+    userMessage: string,
+    onChunk: (text: string) => void
+  ): Promise<string>;
+}
 
 export interface LlmClientConfig {
-  provider: LlmProvider;
+  provider: LlmApiProvider;
   apiKey: string;
   baseUrl: string;
   model: string;
@@ -105,7 +115,7 @@ function textFromContent(content: unknown): string {
     .join("");
 }
 
-export function parseLlmResponse(provider: LlmProvider, payload: unknown): string {
+export function parseLlmResponse(provider: LlmApiProvider, payload: unknown): string {
   if (!payload || typeof payload !== "object") return "";
   const data = payload as Record<string, unknown>;
 
@@ -132,7 +142,7 @@ export function parseLlmResponse(provider: LlmProvider, payload: unknown): strin
   return textFromContent((message as { content?: unknown }).content);
 }
 
-export function extractLlmStreamDelta(provider: LlmProvider, event: unknown): string {
+export function extractLlmStreamDelta(provider: LlmApiProvider, event: unknown): string {
   if (!event || typeof event !== "object") return "";
   const data = event as Record<string, unknown>;
 
@@ -156,7 +166,7 @@ export function extractLlmStreamDelta(provider: LlmProvider, event: unknown): st
   return textFromContent((delta as { content?: unknown }).content);
 }
 
-export class LlmApiClient {
+export class LlmApiClient implements LlmTextClient {
   constructor(
     private readonly config: LlmClientConfig,
     private readonly fetchImpl: FetchLike = fetch
