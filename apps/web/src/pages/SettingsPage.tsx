@@ -4,7 +4,7 @@ import { useI18n } from "../i18n/context";
 
 const SERVICE_META: Record<string, { icon: string; label: string }> = {
   ncm:       { icon: "☁️",  label: "Netease Cloud Music" },
-  claude:    { icon: "🤖",  label: "Claude AI" },
+  llm:       { icon: "🤖",  label: "AI Model" },
   tts:       { icon: "🎙️",  label: "Fish Audio TTS" },
   weather:   { icon: "🌤️",  label: "OpenWeather" },
   calendar:  { icon: "📅",  label: "Feishu Calendar" },
@@ -16,6 +16,8 @@ type Field = {
   sensitive: boolean;
   service: string;
   placeholder?: string;
+  defaultValue?: string;
+  options?: Array<{ value: string; label: string }>;
 };
 
 export default function SettingsPage() {
@@ -38,8 +40,7 @@ export default function SettingsPage() {
     debounceRef.current = setTimeout(async () => {
       setSaving(true);
       try {
-        const newSettings = { ...settings, [key]: value };
-        await api.putSettings(newSettings);
+        await api.putSettings({ [key]: value });
         setSaved(true);
         setTimeout(() => setSaved(false), 1500);
       } catch (err) {
@@ -48,7 +49,7 @@ export default function SettingsPage() {
         setSaving(false);
       }
     }, 600);
-  }, [settings]);
+  }, []);
 
   const toggleSetting = useCallback((key: string) => {
     const current = settings[key] ?? "true";
@@ -57,10 +58,22 @@ export default function SettingsPage() {
 
   // ── fields grouped by service ──
   const serviceFields: Record<string, Field[]> = {
-    claude: [
-      { key: "claude_api_key", label: "API Key", sensitive: true, service: "claude", placeholder: "sk-ant-..." },
-      { key: "claude_base_url", label: "Base URL", sensitive: false, service: "claude", placeholder: "https://api.anthropic.com" },
-      { key: "claude_model", label: "Model", sensitive: false, service: "claude", placeholder: "claude-sonnet-4-20250514" },
+    llm: [
+      {
+        key: "llm_provider",
+        label: "Provider",
+        sensitive: false,
+        service: "llm",
+        defaultValue: "anthropic",
+        options: [
+          { value: "anthropic", label: "Anthropic (Messages API)" },
+          { value: "openai", label: "OpenAI (Responses API / Codex)" },
+          { value: "openai-compatible", label: "OpenAI-compatible (Qwen / DeepSeek / Gateway)" },
+        ],
+      },
+      { key: "llm_api_key", label: "API Key", sensitive: true, service: "llm", placeholder: "sk-..." },
+      { key: "llm_base_url", label: "Base URL", sensitive: false, service: "llm", placeholder: "https://api.openai.com" },
+      { key: "llm_model", label: "Model", sensitive: false, service: "llm", placeholder: "claude-… / gpt-… / qwen-… / deepseek-…" },
     ],
     ncm: [
       { key: "ncm_cookie", label: "Cookie (MUSIC_U)", sensitive: true, service: "ncm", placeholder: "未配置" },
@@ -141,15 +154,30 @@ export default function SettingsPage() {
                   {fields.map((field) => (
                     <div key={field.key} className="setting-field">
                       <label>{field.label}</label>
-                      <input
-                        type={field.sensitive ? "password" : "text"}
-                        value={settings[field.key] ?? ""}
-                        placeholder={field.placeholder ?? (field.sensitive ? t("notConfigured") : "")}
-                        onChange={(e) => updateSetting(field.key, e.target.value)}
-                        spellCheck={false}
-                      />
+                      {field.options ? (
+                        <select
+                          className="setting-select"
+                          value={settings[field.key] ?? field.defaultValue ?? field.options[0]?.value ?? ""}
+                          onChange={(e) => updateSetting(field.key, e.target.value)}
+                        >
+                          {field.options.map((option) => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type={field.sensitive ? "password" : "text"}
+                          value={settings[field.key] ?? field.defaultValue ?? ""}
+                          placeholder={field.placeholder ?? (field.sensitive ? t("notConfigured") : "")}
+                          onChange={(e) => updateSetting(field.key, e.target.value)}
+                          spellCheck={false}
+                        />
+                      )}
                     </div>
                   ))}
+                  {serviceKey === "llm" && (
+                    <div className="setting-hint">Restart the server after changing AI provider settings.</div>
+                  )}
                 </div>
               </div>
             );
@@ -251,12 +279,12 @@ export default function SettingsPage() {
             <div className="about-rows">
               <div className="about-row">
                 <span className="about-label">Stack</span>
-                <span className="about-value">Fastify + React + SQLite + Claude</span>
+                <span className="about-value">Fastify + React + SQLite + Multi-LLM</span>
               </div>
               <div className="about-row">
                 <span className="about-label">GitHub</span>
-                <a className="about-link" href="https://github.com/hllqkb/Claudio" target="_blank" rel="noopener noreferrer">
-                  hllqkb/Claudio →
+                <a className="about-link" href="https://github.com/lexleizou/Claudio" target="_blank" rel="noopener noreferrer">
+                  lexleizou/Claudio →
                 </a>
               </div>
             </div>

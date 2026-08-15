@@ -1816,6 +1816,13 @@ body::after {
   box-shadow: 0 0 0 2px var(--mint-subtle);
 }
 
+.setting-hint {
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 /* ── Toggle Switch ── */
 .setting-toggle-row {
   display: flex;

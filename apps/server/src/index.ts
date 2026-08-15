@@ -67,14 +67,12 @@ const llmProvider = parseLlmProvider(getSetting("llm_provider") ?? config.llm.pr
 const llmApiKey = getSetting("llm_api_key")
   ?? getSetting("claude_api_key")
   ?? config.llm.apiKey;
-const llmBaseUrl = getSetting("llm_base_url")
-  ?? getSetting("claude_base_url")
-  ?? config.llm.baseUrl
-  ?? defaultLlmBaseUrl(llmProvider);
-const llmModel = getSetting("llm_model")
-  ?? getSetting("claude_model")
-  ?? config.llm.model
-  ?? defaultLlmModel(llmProvider);
+const storedLlmBaseUrl = getSetting("llm_base_url") ?? getSetting("claude_base_url");
+const storedLlmModel = getSetting("llm_model") ?? getSetting("claude_model");
+const llmBaseUrl = storedLlmBaseUrl
+  || (llmProvider === config.llm.provider ? config.llm.baseUrl : defaultLlmBaseUrl(llmProvider));
+const llmModel = storedLlmModel
+  || (llmProvider === config.llm.provider ? config.llm.model : defaultLlmModel(llmProvider));
 const llm = llmApiKey
   ? (() => {
       const systemPrompt = readFileSync(join(__dirname, "prompts/plan-system.md"), "utf-8");
